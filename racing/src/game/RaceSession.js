@@ -14,6 +14,7 @@ import { audio } from '../audio/AudioEngine.js';
 import { RemoteBuffer } from '../net/RemoteBuffer.js';
 import { getSocket, serverNow, getPing } from '../net/socket.js';
 import { netBus } from '../net/multiplayer.js';
+import { getSettings } from '../state/settings.js';
 
 let rapierPromise = null;
 export function loadRapier() {
@@ -154,8 +155,12 @@ export class RaceSession {
     };
 
     if (this.mp) this.wireNetwork();
+    // gearbox: automatic (default) or manual with Q / E
+    vehicle.manual = getSettings().gearbox === 'manual';
     this.keyUnsubs = [
       input.on('KeyR', () => this.respawn()),
+      input.on('KeyE', () => vehicle.manual && vehicle.shift(1)),
+      input.on('KeyQ', () => vehicle.manual && vehicle.shift(-1)),
     ];
     audio.startPlayerCar(spec);
     audio.setAmbient(getTrackDef(opts.trackId).scenery, this.weather === 'rain');

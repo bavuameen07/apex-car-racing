@@ -1,8 +1,9 @@
 // The 3D scene: renderer setup, sky/lighting per theme, environment reflections,
 // track, scenery, cars, particles, camera and post-processing.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Sky, Stars, Environment, Lightformer, PerformanceMonitor } from '@react-three/drei';
+import { Sky, Stars, Environment, Lightformer } from '@react-three/drei';
+import { AUTO_TIERS } from '../state/settings.js';
 import * as THREE from 'three';
 import { TrackMesh } from './world/TrackMesh.jsx';
 import { Scenery } from './world/Scenery.jsx';
@@ -10,12 +11,27 @@ import { CarModel } from './car/CarModel.jsx';
 import { TyreSmoke, Sparks, SkidMarks, Rain } from './fx/Particles.jsx';
 import { CameraRig } from './CameraRig.jsx';
 import { PostFX } from './PostFX.jsx';
+import { MergeStatic } from './world/MergeStatic.jsx';
 
 // Runs the game loop before anything else renders this frame.
 function SessionDriver({ session, onFps }) {
   const fps = useRef({ frames: 0, t: 0 });
+  const { gl, scene } = useThree();
+  useEffect(() => {
+    // lightweight perf stats (read by the benchmark / FPS overlay)
+    gl.info.autoReset = false; // count all passes of a frame together
+    window.__perf = { frameTimes: [], calls: 0, triangles: 0, scene, gl };
+  }, [gl, scene]);
   useFrame((_, dt) => {
     session.update(Math.min(dt, 0.1));
+    const p = window.__perf;
+    if (p) {
+      p.calls = gl.info.render.calls;
+      p.triangles = gl.info.render.triangles;
+      gl.info.reset();
+      p.frameTimes.push(dt * 1000);
+      if (p.frameTimes.length > 3000) p.frameTimes.splice(0, 1000);
+    }
     const f = fps.current;
     f.frames++;
     f.t += dt;
@@ -25,6 +41,92 @@ function SessionDriver({ session, onFps }) {
       f.t = 0;
     }
   }, -1);
+  return null;
+}
+
+// Auto quality: measure frame times in 1.5 s windows and step down one tier when
+// the game can't hold ~60 FPS (average, or frequent hitches). Only steps down,
+// so it never oscillates. Starts once loading is finished, so it normally
+// settles during the start countdown rather than mid-race.
+function AutoQuality({ tier, setTier }) {
+  const st = useRef({ t: 0, n: 0, slow: 0, sum: 0, grace: 1 });
+  useEffect(() => {
+    st.current = { t: 0, n: 0, slow: 0, sum: 0, grace: 1 }; // skip the frames right after a switch
+    if (window.__perf) window.__perf.tier = tier;
+  }, [tier]);
+  useFrame((_, dt) => {
+    const s = st.current;
+    if (document.hidden || dt > 0.5) return; // tab switches etc. are not the GPU's fault
+    if (s.grace > 0) {
+      s.grace -= dt;
+      return;
+    }
+    s.t += dt;
+    s.n++;
+    s.sum += dt;
+    if (dt > 1 / 40) s.slow++;
+    if (s.t >= 1.5) {
+      const fps = s.n / s.sum;
+      const hitchy = s.slow / s.n > 0.08;
+      if ((fps < 56 || hitchy) && tier < AUTO_TIERS.length - 1) setTier(tier + 1);
+      s.t = s.n = s.slow = s.sum = 0;
+    }
+  });
+  return null;
+}
+
+// Compile every shader before the race is shown, including objects that are
+// hidden at first (nitro flames, brake/reverse states, ...). Otherwise each one
+// compiles the first time it appears, which freezes the game mid-race (shader
+// compilation is slow in Chrome on Windows). Uses the browser's parallel,
+// non-blocking compile where available.
+function Warmup({ onReady, post }) {
+  const { gl, scene, camera } = useThree();
+  const fired = useRef(false); // the race must be started exactly once
+  useEffect(() => {
+    let cancelled = false;
+    let frames = 0;
+    let raf = 0;
+    const run = async () => {
+      const shown = [];
+      scene.traverse((o) => {
+        if (!o.visible && !o.userData.merged) {
+          o.visible = true;
+          shown.push(o);
+        }
+      });
+      // With post-processing the scene is drawn into an offscreen (linear, not
+      // tone-mapped) buffer; shaders are compiled per target type, so match it.
+      const prevTarget = gl.getRenderTarget();
+      const rt = post ? new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }) : null;
+      if (rt) gl.setRenderTarget(rt);
+      // compile() gathers materials synchronously, so visibility can be restored right away
+      const pending = gl.compileAsync ? gl.compileAsync(scene, camera) : (gl.compile(scene, camera), Promise.resolve());
+      gl.setRenderTarget(prevTarget);
+      rt?.dispose();
+      for (const o of shown) o.visible = false;
+      try {
+        await Promise.race([pending, new Promise((r) => setTimeout(r, 15000))]);
+      } catch {
+        /* a failed compile shows up later as a normal render error */
+      }
+      if (!cancelled && !fired.current) {
+        fired.current = true;
+        onReady?.();
+      }
+    };
+    // let everything mount and render twice (merging, textures, composer) first
+    const tick = () => {
+      if (++frames < 3) raf = requestAnimationFrame(tick);
+      else run();
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gl, scene, camera]);
   return null;
 }
 
@@ -48,6 +150,14 @@ function SunAndShadows({ theme, session, quality, rain }) {
     l.target.position.set(cx, 0, cz);
     l.target.updateMatrixWorld();
   });
+  useEffect(() => {
+    // shadow map size changed (auto quality): drop the old map so it is reallocated
+    const l = light.current;
+    if (l?.shadow.map) {
+      l.shadow.map.dispose();
+      l.shadow.map = null;
+    }
+  }, [quality.shadows]);
   const size = 70;
   return (
     <directionalLight
@@ -133,18 +243,27 @@ function Renderer({ theme, quality }) {
   useEffect(() => {
     gl.toneMappingExposure = theme.exposure;
     gl.shadowMap.type = THREE.PCFSoftShadowMap;
-  }, [gl, theme]);
+    // with post-processing, tone mapping happens in the composer; without it, here
+    gl.toneMapping = quality.post ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+  }, [gl, theme, quality.post]);
   return null;
 }
 
-export function GameView({ session, quality, theme, scenery, onFps, onReady }) {
+// memo: the HUD's FPS/timer state lives in the parent; it must not re-render the 3D tree
+export const GameView = memo(function GameView({ session, quality: preset, theme, scenery, onFps, onReady }) {
   const rain = session.weather === 'rain';
   const night = theme.time === 'night';
-  const [dpr, setDpr] = useState(quality.dpr);
+  const [tier, setTier] = useState(0);
+  const [warm, setWarm] = useState(false); // shaders compiled, loading screen about to lift
+  const handleReady = useMemo(() => () => {
+    setWarm(true);
+    onReady?.();
+  }, [onReady]);
+  const quality = useMemo(() => (preset.auto ? { ...preset, ...AUTO_TIERS[tier] } : preset), [preset, tier]);
   return (
     <Canvas
       shadows={quality.shadows > 0}
-      dpr={[1, dpr]}
+      dpr={preset.auto ? Math.min(quality.dpr, window.devicePixelRatio || 1) : quality.dpr}
       gl={{
         antialias: !quality.post && quality.antialias,
         powerPreference: 'high-performance',
@@ -153,17 +272,19 @@ export function GameView({ session, quality, theme, scenery, onFps, onReady }) {
         stencil: false,
       }}
       camera={{ fov: 62, near: 0.1, far: 6000, position: [session.local.render.pos.x, 5, session.local.render.pos.z - 10] }}
-      onCreated={() => onReady?.()}
       style={{ position: 'absolute', inset: 0 }}
     >
-      <PerformanceMonitor onDecline={() => setDpr((d) => Math.max(1, d - 0.25))} flipflops={3} />
+      <Warmup onReady={handleReady} post={quality.post} />
+      {preset.auto && warm && <AutoQuality tier={tier} setTier={setTier} />}
       <Renderer theme={theme} quality={quality} />
       <SessionDriver session={session} onFps={onFps} />
       <Atmosphere theme={theme} rain={rain} />
       <SunAndShadows theme={theme} session={session} quality={quality} rain={rain} />
       <Reflections theme={theme} />
-      <TrackMesh track={session.track} theme={theme} wet={rain} quality={quality} />
-      <Scenery track={session.track} theme={theme} scenery={scenery} quality={quality} />
+      <MergeStatic deps={[session.track, theme, rain, scenery, quality.shadows, quality.scenery]}>
+        <TrackMesh track={session.track} theme={theme} wet={rain} quality={quality} />
+        <Scenery track={session.track} theme={theme} scenery={scenery} quality={quality} />
+      </MergeStatic>
       <Cars session={session} night={night || rain} />
       <SkidMarks session={session} />
       <TyreSmoke session={session} night={night} />
@@ -173,4 +294,4 @@ export function GameView({ session, quality, theme, scenery, onFps, onReady }) {
       <PostFX quality={quality} night={night} session={session} />
     </Canvas>
   );
-}
+});

@@ -101,14 +101,14 @@ export class PhysicsWorld {
   advance(frameDt, beforeStep, afterStep) {
     this.acc += Math.min(frameDt, 0.1);
     let steps = 0;
-    while (this.acc >= FIXED_DT && steps < 6) {
+    while (this.acc >= FIXED_DT && steps < 4) {
       beforeStep?.(FIXED_DT);
       this.world.step();
       afterStep?.(FIXED_DT);
       this.acc -= FIXED_DT;
       steps++;
     }
-    if (steps === 6) this.acc = 0;
+    if (steps === 4) this.acc = 0;
     return this.acc / FIXED_DT;
   }
 

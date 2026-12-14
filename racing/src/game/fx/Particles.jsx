@@ -18,7 +18,7 @@ const pointsVert = /* glsl */ `
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = min(aSize * uScale / max(0.1, -mv.z), 420.0);
+    gl_PointSize = min(aSize * uScale / max(0.1, -mv.z), 260.0);
     vAlpha = aAlpha * smoothstep(1.5, 9.0, -mv.z);
     vColor = aColor;
   }
@@ -128,21 +128,25 @@ export function TyreSmoke({ session, night }) {
   }, [sys]);
   useFrame((_, dt) => {
     acc.current += dt;
-    const emit = acc.current > 1 / 45;
+    // Smoke is pure overdraw (large see-through sprites), the most expensive thing
+    // for a laptop GPU, so: modest rate, short life, and only near the player.
+    const emit = acc.current > 1 / 24;
     if (emit) acc.current = 0;
     if (emit) {
+      const me = session.local.render.pos;
       for (const c of session.cars) {
         const r = c.render;
         if (!r.visible) continue;
+        if (c !== session.local && r.pos.distanceToSquared(me) > 110 * 110) continue;
         const shade = night ? 0.45 : 0.85;
-        if (r.skid > 0.3 && r.speed > 3) {
+        if (r.skid > 0.42 && r.speed > 3) {
           const w = rearWheels(c, wheelTmp);
           for (const p of w) {
             spawn(sys, {
               x: p.x + (Math.random() - 0.5) * 0.3, y: 0.25, z: p.z + (Math.random() - 0.5) * 0.3,
               vx: (Math.random() - 0.5) * 1.5, vy: 0.6 + Math.random() * 0.8, vz: (Math.random() - 0.5) * 1.5,
-              max: 1.6 + Math.random() * 1.2, size: 1.2, grow: 2.6, drag: 1.5, grav: -0.15,
-              r: shade, g: shade, b: shade, a: 0.32 * r.skid,
+              max: 0.9 + Math.random() * 0.7, size: 1.1, grow: 2.2, drag: 1.5, grav: -0.15,
+              r: shade, g: shade, b: shade, a: 0.36 * r.skid,
             });
           }
         }

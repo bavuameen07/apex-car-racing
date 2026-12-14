@@ -19,10 +19,12 @@ export function SettingsPanel({ compact = false }) {
       <div className="panel panel-pad col" style={{ gap: 14 }}>
         <h3>Graphics</h3>
         <span className="label">Quality</span>
-        <Seg value={s.quality} options={[{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }]} onChange={(v) => s.set({ quality: v })} />
+        <Seg value={s.quality} options={[{ value: 'auto', label: 'Auto (60 FPS)' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }]} onChange={(v) => s.set({ quality: v })} />
         <span className="muted" style={{ fontSize: 13 }}>
-          Low: no shadows or post effects. Medium: shadows + bloom + speed blur. High: adds ambient occlusion, SMAA. Ultra: high-res shadows, denser scenery, 2× pixel ratio. {compact && 'Applies on next race.'}
+          Auto: starts high and lowers resolution, then effects, until the game holds 60 FPS (recommended for laptops). Low: no shadows or post effects. Medium: shadows + bloom + speed blur. High: adds ambient occlusion, SMAA. Ultra: high-res shadows, denser scenery, 2× pixel ratio. {compact && 'Applies on next race.'}
         </span>
+        <span className="label">Gearbox</span>
+        <Seg value={s.gearbox || 'auto'} options={[{ value: 'auto', label: 'Automatic' }, { value: 'manual', label: 'Manual (Q / E)' }]} onChange={(v) => s.set({ gearbox: v })} />
         <span className="label">Camera</span>
         <Seg value={s.camera} options={[{ value: 'chase', label: 'Chase' }, { value: 'far', label: 'Far' }, { value: 'hood', label: 'Hood' }, { value: 'bumper', label: 'Bumper' }]} onChange={(v) => s.set({ camera: v })} />
         <span className="label">FPS counter</span>

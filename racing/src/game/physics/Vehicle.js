@@ -142,14 +142,25 @@ export class Vehicle {
     if (this.nitroActive) this.nitro = Math.max(0, this.nitro - dt * 0.25);
     else this.nitro = Math.min(1, this.nitro + dt * (this.drifting ? 0.09 : 0.035));
 
-    // Gearbox (drives RPM, sound and a short torque cut on shifts)
+    // Gearbox (drives RPM, sound and a short torque cut on shifts).
+    // Automatic by default; manual when this.manual is set (shift() from Q/E).
     const gears = spec.gears;
     if (this.shiftTimer > 0) this.shiftTimer -= dt;
-    if (!reversing && gears > 1) {
+    if (this.manual && !reversing) {
+      if (this.gear === 0) this.gear = 1;
+      const req = this.shiftRequest || 0;
+      this.shiftRequest = 0;
+      const next = clamp(this.gear + req, 1, gears);
+      if (next !== this.gear) {
+        this.gear = next;
+        this.shiftTimer = req > 0 ? 0.09 : 0;
+        this.events.push({ type: 'shift', gear: this.gear, up: req > 0 });
+      }
+    } else if (!reversing && gears > 1) {
       const topInGear = this.gearTop[this.gear - 1];
       if (absV > topInGear * 0.96 && this.gear < gears && throttle > 0.2) {
         this.gear++;
-        this.shiftTimer = 0.14;
+        this.shiftTimer = 0.09; // quick, smooth upshift
         this.events.push({ type: 'shift', gear: this.gear, up: true });
       } else if (this.gear > 1 && absV < this.gearTop[this.gear - 2] * 0.68) {
         this.gear--;
@@ -179,7 +190,9 @@ export class Vehicle {
     } else if (throttle > 0) {
       drive = throttle * Math.min(cap, power / Math.max(absV, 4));
       if (fs > vmax) drive = 0;
-      if (this.shiftTimer > 0) drive *= 0.25;
+      if (this.shiftTimer > 0) drive *= 0.5;
+      if (this.manual && this.gear < gears && fs > topInGear) drive = 0; // rev limiter: shift up!
+      if (this.manual && this.gear > 1 && absV < lowTop * 0.6) drive *= 0.45; // too high a gear: bogging down
       if (fs < -1) {
         // throttle while rolling backwards = brake first
         brake = Math.max(brake, throttle);
@@ -350,6 +363,11 @@ export class Vehicle {
       steering: c.wheelSteering(i) || 0,
       contact: c.wheelIsInContact(i),
     };
+  }
+
+  // Manual gearbox: dir = +1 (up) or -1 (down); applied on the next physics step.
+  shift(dir) {
+    this.shiftRequest = dir > 0 ? 1 : -1;
   }
 
   reset(pose) {

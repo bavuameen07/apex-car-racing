@@ -39,22 +39,56 @@ export function HUD({ session, fps }) {
     let lastCd = undefined;
     let lastWW = false;
     const mul = units === 'mph' ? 2.23694 : 3.6;
+    // Every DOM write costs style/layout/paint work on top of the 3D frame, so
+    // values are written only when they change, and at the rate the eye needs.
+    let frame = 0;
+    const last = { sp: -1, gear: -1, f: -1, col: '', n: -1, na: null, d: -1, st: '' };
     const loop = () => {
       const r = refs;
-      if (r.speed.current) r.speed.current.textContent = Math.round(hud.speed * mul);
-      if (r.gear.current) r.gear.current.textContent = hud.gear;
-      if (r.rpmArc.current) {
+      frame++;
+      const sp = Math.round(hud.speed * mul);
+      if (sp !== last.sp && r.speed.current) {
+        r.speed.current.textContent = sp;
+        last.sp = sp;
+      }
+      if (hud.gear !== last.gear && r.gear.current) {
+        r.gear.current.textContent = hud.gear === 0 ? 'R' : hud.gear;
+        last.gear = hud.gear;
+      }
+      if (frame % 2 === 0 && r.rpmArc.current) {
+        // rev arc at 30 Hz
         const f = Math.min(1, hud.rpm / hud.redline);
-        r.rpmArc.current.style.strokeDashoffset = String(totalLen * (1 - f));
-        r.rpmArc.current.style.stroke = f > 0.9 ? '#ff2d3d' : f > 0.75 ? '#ff8a1f' : '#ffffff';
+        if (Math.abs(f - last.f) > 0.004) {
+          r.rpmArc.current.style.strokeDashoffset = String(totalLen * (1 - f));
+          last.f = f;
+          const col = f > 0.9 ? '#ff2d3d' : f > 0.75 ? '#ff8a1f' : '#ffffff';
+          if (col !== last.col) {
+            r.rpmArc.current.style.stroke = col;
+            last.col = col;
+          }
+        }
       }
-      if (r.time.current) r.time.current.textContent = fmtTime(hud.raceTime);
-      if (r.lapTime.current) r.lapTime.current.textContent = fmtTime(hud.lapTime);
+      if (frame % 3 === 0) {
+        // timers at 20 Hz
+        if (r.time.current) r.time.current.textContent = fmtTime(hud.raceTime);
+        if (r.lapTime.current) r.lapTime.current.textContent = fmtTime(hud.lapTime);
+      }
       if (r.nitroBar.current) {
-        r.nitroBar.current.style.width = `${hud.nitro * 100}%`;
-        r.nitro.current.className = `nitro-bar ${hud.nitroActive ? 'active' : ''}`;
+        const n = Math.round(hud.nitro * 200) / 200;
+        if (n !== last.n) {
+          r.nitroBar.current.style.transform = `scaleX(${n})`; // compositor-only, no layout
+          last.n = n;
+        }
+        if (hud.nitroActive !== last.na) {
+          r.nitro.current.className = `nitro-bar ${hud.nitroActive ? 'active' : ''}`;
+          last.na = hud.nitroActive;
+        }
       }
-      if (r.dmg.current) r.dmg.current.style.width = `${hud.damage * 100}%`;
+      const d = Math.round(hud.damage * 100) / 100;
+      if (d !== last.d && r.dmg.current) {
+        r.dmg.current.style.transform = `scaleX(${d})`;
+        last.d = d;
+      }
       if (hud.countdown !== lastCd) {
         lastCd = hud.countdown;
         setCountdown(hud.countdown);
@@ -69,7 +103,12 @@ export function HUD({ session, fps }) {
         if (r.best.current) r.best.current.textContent = fmtTime(hud.bestLap);
         if (r.last.current) r.last.current.textContent = fmtTime(hud.lastLap);
         if (r.ping.current) r.ping.current.textContent = hud.ping ? `${hud.ping} ms` : '';
-        setStandings(hud.standings);
+        // re-render the list only when the order or a status actually changed
+        const sig = hud.standings.map((x) => `${x.id}${x.pos}${x.finished ? 'f' : ''}${x.connected ? '' : 'd'}${x.name}`).join('|');
+        if (sig !== last.st) {
+          last.st = sig;
+          setStandings(hud.standings);
+        }
       }
       raf = requestAnimationFrame(loop);
     };
@@ -161,7 +200,6 @@ export function HUD({ session, fps }) {
               fill="none"
               strokeDasharray={totalLen}
               strokeDashoffset={totalLen}
-              style={{ filter: 'drop-shadow(0 0 6px rgba(255,255,255,0.5))' }}
             />
             {Array.from({ length: 11 }, (_, i) => {
               const a = ARC_START + (ARC_SWEEP * i) / 10;
@@ -241,19 +279,30 @@ function Minimap({ session }) {
     const path = new Path2D();
     t.samples.forEach((s, i) => (i ? path.lineTo(px(s.x), pz(s.z)) : path.moveTo(px(s.x), pz(s.z))));
     path.closePath();
+    // The outline never changes: stroke it once into an offscreen canvas and
+    // blit that, instead of re-stroking ~1200 segments twice every frame.
+    const bg = document.createElement('canvas');
+    bg.width = c.width;
+    bg.height = c.height;
+    const bctx = bg.getContext('2d');
+    bctx.scale(dpr, dpr);
+    bctx.lineJoin = 'round';
+    bctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    bctx.lineWidth = 7;
+    bctx.stroke(path);
+    bctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    bctx.lineWidth = 3.5;
+    bctx.stroke(path);
+    const s0 = t.samples[0];
+    bctx.fillStyle = '#fff';
+    bctx.fillRect(px(s0.x) - 3, pz(s0.z) - 3, 6, 6);
     let raf;
+    let frame = 0;
     const draw = () => {
+      raf = requestAnimationFrame(draw);
+      if (frame++ % 3) return; // 20 Hz is plenty for a map
       ctx.clearRect(0, 0, size, size);
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-      ctx.lineWidth = 7;
-      ctx.stroke(path);
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = 3.5;
-      ctx.stroke(path);
-      const s0 = t.samples[0];
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(px(s0.x) - 3, pz(s0.z) - 3, 6, 6);
+      ctx.drawImage(bg, 0, 0, size, size);
       for (const car of session.cars) {
         const r = car.render;
         if (!r.visible && car.kind === 'remote') continue;
@@ -266,7 +315,6 @@ function Minimap({ session }) {
         ctx.strokeStyle = '#000';
         ctx.stroke();
       }
-      raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

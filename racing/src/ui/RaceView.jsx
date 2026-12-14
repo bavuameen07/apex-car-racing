@@ -1,6 +1,6 @@
 // Shared race screen for single player and multiplayer: creates the
 // RaceSession (after Rapier loads), renders the 3D view, HUD and pause menu.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GameView } from '../game/GameView.jsx';
 import { RaceSession, loadRapier } from '../game/RaceSession.js';
 import { HUD } from './HUD.jsx';
@@ -20,9 +20,16 @@ export function RaceView({ options, roster, onQuit, onRestart, overlay, mp = fal
   const [showSettings, setShowSettings] = useState(false);
   const [fps, setFps] = useState(0);
   const [ready, setReady] = useState(false);
-  const quality = useMemo(() => QUALITY[useSettings.getState().quality] || QUALITY.high, []);
+  const onViewReady = useCallback(() => {
+    // shaders are compiled by now (GameView warm-up); start the countdown
+    setTimeout(() => {
+      setReady(true);
+      session?.begin();
+    }, 250);
+  }, [session]);
+  const quality = useMemo(() => QUALITY[useSettings.getState().quality] || QUALITY.auto, []);
   const def = getTrackDef(options.trackId);
-  const theme = getTheme(def.scenery);
+  const theme = useMemo(() => getTheme(def.scenery), [def.scenery]);
 
   useEffect(() => {
     let s = null;
@@ -82,10 +89,7 @@ export function RaceView({ options, roster, onQuit, onRestart, overlay, mp = fal
   return (
     <div className="screen" style={{ background: '#000' }}>
       {session && (
-        <GameView session={session} quality={quality} theme={theme} scenery={def.scenery} onFps={setFps} onReady={() => setTimeout(() => {
-            setReady(true);
-            session.begin();
-          }, 600)} />
+        <GameView session={session} quality={quality} theme={theme} scenery={def.scenery} onFps={setFps} onReady={onViewReady} />
       )}
       {session && ready && <HUD session={session} fps={fps} />}
       {(!session || !ready) && <Loading text={`Loading ${def.name}`} />}

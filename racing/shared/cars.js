@@ -12,7 +12,7 @@ export const CARS = [
     mass: 1380,
     power: 430000, // peak power (W)
     maxDriveForce: 15500, // traction-limited force cap (N)
-    topSpeed: 79, // m/s (~285 km/h)
+    topSpeed: 64, // m/s (~230 km/h)
     grip: 2.6, // wheel friction slip
     rearGripBias: 1.0,
     steerMax: 0.55, // rad at standstill
@@ -37,7 +37,7 @@ export const CARS = [
     mass: 1190,
     power: 500000,
     maxDriveForce: 15000,
-    topSpeed: 86,
+    topSpeed: 69, // ~248 km/h
     grip: 2.75,
     rearGripBias: 0.94,
     steerMax: 0.6,
@@ -62,7 +62,7 @@ export const CARS = [
     mass: 1650,
     power: 480000,
     maxDriveForce: 17500,
-    topSpeed: 77,
+    topSpeed: 62, // ~223 km/h
     grip: 2.35,
     rearGripBias: 0.86,
     steerMax: 0.52,
@@ -87,7 +87,7 @@ export const CARS = [
     mass: 1250,
     power: 390000,
     maxDriveForce: 15000,
-    topSpeed: 76,
+    topSpeed: 61, // ~220 km/h
     grip: 3.0,
     rearGripBias: 1.06,
     steerMax: 0.58,
@@ -112,7 +112,7 @@ export const CARS = [
     mass: 1720,
     power: 450000,
     maxDriveForce: 19000,
-    topSpeed: 74,
+    topSpeed: 59, // ~212 km/h
     grip: 2.7,
     rearGripBias: 1.0,
     steerMax: 0.54,

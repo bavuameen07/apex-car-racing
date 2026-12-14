@@ -6,6 +6,7 @@ const CONTROLS = [
   [['A', 'D', '←', '→'], 'Steer'],
   [['Space'], 'Handbrake · initiate drifts'],
   [['Shift', 'N'], 'Nitro boost'],
+  [['E', 'Q'], 'Shift up / down (only with Manual gearbox in Settings; Automatic is default)'],
   [['C'], 'Change camera (chase / far / hood / bumper)'],
   [['R'], 'Reset car onto the track'],
   [['M'], 'Mute / unmute'],

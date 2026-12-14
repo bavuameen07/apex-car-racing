@@ -538,7 +538,7 @@ function Clouds({ track, amount, tint }) {
     if (group.current) group.current.position.x += dt * 2;
   });
   return (
-    <group ref={group}>
+    <group ref={group} userData={{ noMerge: true }}>
       {items.map((c, i) => (
         <sprite key={i} position={[c.x, c.y, c.z]} scale={[c.s, c.s * 0.5, 1]}>
           <spriteMaterial map={texs[c.tex]} transparent depthWrite={false} color={tint} fog={false} opacity={0.9} />

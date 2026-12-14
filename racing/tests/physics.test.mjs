@@ -49,6 +49,7 @@ for (const spec of CARS) {
   const top = car.forwardSpeed * 3.6;
   check(t100 !== null && t100 < 5.5, `0-100 km/h in ${t100?.toFixed(2)} s`);
   check(top > spec.topSpeed * 3.6 * 0.85 && top < spec.topSpeed * 3.6 * 1.05, `top speed after 30s: ${top.toFixed(0)} km/h (spec ${(spec.topSpeed * 3.6).toFixed(0)})`);
+  check(car.gear === spec.gears, `automatic gearbox reached top gear (${car.gear}/${spec.gears})`);
   check(minY > 0.3 && maxY < 1.2, `stays grounded (y ${minY.toFixed(2)}..${maxY.toFixed(2)})`);
   const up = rotate(car.body.rotation(), 0, 1, 0);
   check(up.y > 0.98, `level at speed (up.y=${up.y.toFixed(3)})`);
@@ -155,5 +156,18 @@ function wrap(a) {
   return a;
 }
 
+// Manual gearbox: stays in the chosen gear (rev limiter), shifts on request
+{
+  const spec = CARS[0];
+  const pw = makeOpenWorld();
+  const car = new Vehicle(RAPIER, pw.world, spec, { x: 2000, y: 1, z: -2000, yaw: 0 });
+  car.manual = true;
+  const run = (secs) => { for (let i = 0; i < Math.round(secs / FIXED_DT); i++) { car.update(FIXED_DT, { throttle: 1 }); pw.world.step(); car.postStep(FIXED_DT); } };
+  run(8);
+  const v1 = car.forwardSpeed;
+  check(car.gear === 1 && v1 < car.gearTop[0] * 1.08, `manual: held in 1st at the rev limiter (${(v1 * 3.6).toFixed(0)} km/h, gear ${car.gear})`);
+  car.shift(1); run(0.1); car.shift(1); run(0.1); car.shift(1); run(6);
+  check(car.gear === 4 && car.forwardSpeed > v1 + 5, `manual: E shifts up and the car keeps accelerating (gear ${car.gear}, ${(car.forwardSpeed * 3.6).toFixed(0)} km/h)`);
+}
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL PHYSICS TESTS PASSED');
 process.exit(failures ? 1 : 0);

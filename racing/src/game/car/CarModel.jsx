@@ -8,7 +8,9 @@ import { useMemo, useRef, useEffect, useState, Suspense } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { nameTagTexture } from '../world/textures.js';
+import { MergeStatic } from '../world/MergeStatic.jsx';
 
 const GROUND = -0.7; // ground height in body space at rest
 
@@ -157,19 +159,34 @@ function useWheelParts(spec) {
   }, [spec]);
 }
 
+// Rim + spokes + hub merged into one geometry per (side, spoke count): one draw call
+// instead of seven. Cached on the shared parts object.
+function rimSet(parts, side, spokes) {
+  const key = `rim${side}_${spokes}`;
+  if (parts[key]) return parts[key];
+  const out = side * (parts.w / 2 - 0.02);
+  const m = new THREE.Matrix4();
+  const pieces = [parts.rim.clone()];
+  for (let i = 0; i < spokes; i++) {
+    m.makeRotationX((i / spokes) * Math.PI).setPosition(out * 0.9, 0, 0);
+    pieces.push(parts.spoke.clone().applyMatrix4(m));
+  }
+  pieces.push(parts.hub.clone().applyMatrix4(m.makeTranslation(out, 0, 0)));
+  parts[key] = mergeGeometries(pieces);
+  pieces.forEach((g) => g.dispose());
+  return parts[key];
+}
+
 function Wheel({ parts, mats, side, spokes = 5 }) {
   // side: +1 left (+X), -1 right
   const out = side * (parts.w / 2 - 0.02);
+  const rims = rimSet(parts, side, spokes);
   return (
     <group>
       <group name="spin">
         <mesh geometry={parts.tyre} material={mats.tyre} castShadow />
-        <mesh geometry={parts.rim} material={mats.rim} />
+        <mesh geometry={rims} material={mats.rim} />
         <mesh geometry={parts.face} material={mats.rimDark} position={[out * 0.6, 0, 0]} rotation={[0, side > 0 ? 0 : Math.PI, 0]} />
-        {Array.from({ length: spokes }, (_, i) => (
-          <mesh key={i} geometry={parts.spoke} material={mats.rim} position={[out * 0.9, 0, 0]} rotation={[(i / spokes) * Math.PI, 0, 0]} />
-        ))}
-        <mesh geometry={parts.hub} material={mats.chrome} position={[out, 0, 0]} />
         <mesh geometry={parts.disc} material={mats.disc} position={[-side * 0.03, 0, 0]} />
       </group>
       {/* caliper does not spin */}
@@ -452,7 +469,9 @@ export function CarModel({ spec, color, render, name, showName, headlights = fal
             <GLBBody url={glb} spec={spec} />
           </Suspense>
         ) : (
-          <ProceduralBody spec={spec} mats={mats} />
+          <MergeStatic deps={[spec, mats]}>
+            <ProceduralBody spec={spec} mats={mats} />
+          </MergeStatic>
         )}
       </group>
       {wheelPos.map((p, i) => (
