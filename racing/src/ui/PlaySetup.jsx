@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TopBar, Button, Seg, TrackOutline } from './components.jsx';
+import { TopBar, Button, Seg } from './components.jsx';
+import { TrackCard, CarCard, ModeCard, ModeIcons } from './cards.jsx';
 import { useSettings } from '../state/settings.js';
-import { TRACKS } from '../../shared/tracks.js';
+import { TRACKS, getTrackDef } from '../../shared/tracks.js';
 import { CARS, getCar } from '../../shared/cars.js';
 import { fmtTime } from '../game/RaceSession.js';
+import { enterImmersive } from './device.js';
 
 const MODES = [
-  { id: 'quick', name: 'Quick Race', desc: 'Race against AI drivers. Start from the back of the grid and fight your way to the front.' },
-  { id: 'timetrial', name: 'Time Trial', desc: 'Just you and the clock. Your best lap per track and car is saved.' },
-  { id: 'practice', name: 'Practice', desc: 'Free driving with unlimited laps. Learn the lines, test the cars.' },
+  { id: 'quick', name: 'Quick Race', tint: '#ff2d3d', desc: 'Race AI drivers from the back of the grid. Grab power-ups and fight to the front.' },
+  { id: 'timetrial', name: 'Time Trial', tint: '#29e0ff', desc: 'Just you and the clock. No items. Your best lap per track and car is saved.' },
+  { id: 'practice', name: 'Practice', tint: '#2bd97c', desc: 'Free driving, unlimited laps. Learn the lines, the jumps and the drift boost.' },
 ];
 
 export function PlaySetup() {
@@ -17,7 +19,12 @@ export function PlaySetup() {
   const s = useSettings();
   const [mode, setMode] = useState('quick');
   const best = Number(localStorage.getItem(`apex-best-${s.trackId}-${s.carId}`)) || 0;
-  const start = () => nav('/race', { state: { mode, trackId: s.trackId, laps: s.laps, aiCount: s.aiCount, weather: s.weather } });
+  const track = getTrackDef(s.trackId);
+  const car = getCar(s.carId);
+  const start = () => {
+    enterImmersive();
+    nav('/race', { state: { mode, trackId: s.trackId, laps: s.laps, aiCount: s.aiCount, weather: s.weather, items: mode !== 'timetrial' && s.items, handling: s.handling } });
+  };
   return (
     <div className="screen">
       <div className="bg-cinematic" />
@@ -26,34 +33,35 @@ export function PlaySetup() {
         <h1 className="page-title">
           Single <span className="accent">Player</span>
         </h1>
-        <p className="page-sub">Choose a mode, track and conditions</p>
+        <p className="page-sub">Pick a mode, a track and a car</p>
         <div className="two-col">
-          <div className="col scroll" style={{ gap: 16, minHeight: 0 }}>
-            <div className="cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <div className="col scroll" style={{ gap: 14, minHeight: 0, paddingRight: 6 }}>
+            <div className="mcards">
               {MODES.map((m) => (
-                <button key={m.id} className={`card ${mode === m.id ? 'on' : ''}`} onClick={() => setMode(m.id)}>
-                  <div className="title">{m.name}</div>
-                  <p>{m.desc}</p>
-                </button>
+                <ModeCard key={m.id} title={m.name} desc={m.desc} tint={m.tint} icon={ModeIcons[m.id]} selected={mode === m.id} onClick={() => setMode(m.id)} />
               ))}
             </div>
-            <div className="label">Track</div>
-            <div className="cards">
+            <div className="label" style={{ marginTop: 6 }}>Track</div>
+            <div className="tcards">
               {TRACKS.map((t) => (
-                <button key={t.id} className={`card ${s.trackId === t.id ? 'on' : ''}`} onClick={() => s.set({ trackId: t.id })}>
-                  <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div>
-                      <div className="title" style={{ fontSize: 17 }}>{t.name}</div>
-                      <div className="meta">{t.location}</div>
-                    </div>
-                    <TrackOutline def={t} size={64} width={2} />
-                  </div>
-                </button>
+                <TrackCard key={t.id} def={t} selected={s.trackId === t.id} onClick={() => s.set({ trackId: t.id })} />
+              ))}
+            </div>
+            <div className="label" style={{ marginTop: 6 }}>Car</div>
+            <div className="ccards small">
+              {CARS.map((c) => (
+                <CarCard key={c.id} car={c} compact selected={s.carId === c.id} onClick={() => s.set({ carId: c.id })} />
               ))}
             </div>
           </div>
-          <div className="panel panel-pad col" style={{ gap: 18, alignSelf: 'start' }}>
+          <div className="panel panel-pad col scroll" style={{ gap: 16, alignSelf: 'start', maxHeight: '100%' }}>
             <h3>Race setup</h3>
+            <div className="summary-pic" style={{ backgroundImage: `url(/img/tracks/${track.id}.jpg)` }}>
+              <div>
+                <b>{track.name}</b>
+                <span>{car.name}</span>
+              </div>
+            </div>
             {mode !== 'practice' && (
               <div className="col">
                 <span className="label">Laps</span>
@@ -66,27 +74,33 @@ export function PlaySetup() {
                 <Seg value={s.aiCount} options={[1, 3, 5, 7]} onChange={(v) => s.set({ aiCount: v })} />
               </div>
             )}
+            {mode !== 'timetrial' && (
+              <div className="col">
+                <span className="label">Power-ups</span>
+                <Seg value={s.items} options={[{ value: true, label: 'On' }, { value: false, label: 'Off' }]} onChange={(v) => s.set({ items: v })} />
+              </div>
+            )}
+            <div className="col">
+              <span className="label">Handling</span>
+              <Seg value={s.handling} options={[{ value: 'arcade', label: 'Arcade' }, { value: 'sim', label: 'Simulation' }]} onChange={(v) => s.set({ handling: v })} />
+              <span className="muted" style={{ fontSize: 12 }}>
+                {s.handling === 'arcade' ? 'Grippy and forgiving, with drift boosts.' : 'Less grip, no assists. Cars can spin.'}
+              </span>
+            </div>
             <div className="col">
               <span className="label">Weather</span>
               <Seg value={s.weather} options={[{ value: 'clear', label: 'Clear' }, { value: 'rain', label: 'Rain' }]} onChange={(v) => s.set({ weather: v })} />
             </div>
-            <div className="col">
-              <span className="label">Car</span>
-              <select className="select" value={s.carId} onChange={(e) => s.set({ carId: e.target.value })}>
-                {CARS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <span className="muted" style={{ fontSize: 13 }}>{getCar(s.carId).tagline}</span>
-            </div>
             {(mode === 'timetrial' || mode === 'practice') && (
-              <div className="notice">Best lap ({getCar(s.carId).name}): <b>{best ? fmtTime(best) : 'no time yet'}</b></div>
+              <div className="notice">
+                Best lap ({car.name}): <b>{best ? fmtTime(best) : 'no time yet'}</b>
+              </div>
             )}
-            <Button className="primary block" onClick={start}>
-              Start race
-            </Button>
+            <div className="sticky-start">
+              <Button className="primary block" onClick={start}>
+                Start race
+              </Button>
+            </div>
           </div>
         </div>
       </div>

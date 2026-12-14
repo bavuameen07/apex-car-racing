@@ -3,12 +3,14 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Sky, Stars, Environment, Lightformer } from '@react-three/drei';
-import { AUTO_TIERS } from '../state/settings.js';
+import { AUTO_TIERS, startAutoTier, saveAutoTier, getSettings } from '../state/settings.js';
+import { frameSkip, refreshFromGaps, noteRefreshRate } from '../ui/device.js';
 import * as THREE from 'three';
 import { TrackMesh } from './world/TrackMesh.jsx';
 import { Scenery } from './world/Scenery.jsx';
 import { CarModel } from './car/CarModel.jsx';
 import { TyreSmoke, Sparks, SkidMarks, Rain } from './fx/Particles.jsx';
+import { ItemsFx } from './fx/Items.jsx';
 import { CameraRig } from './CameraRig.jsx';
 import { PostFX } from './PostFX.jsx';
 import { MergeStatic } from './world/MergeStatic.jsx';
@@ -44,34 +46,78 @@ function SessionDriver({ session, onFps }) {
   return null;
 }
 
-// Auto quality: measure frame times in 1.5 s windows and step down one tier when
-// the game can't hold ~60 FPS (average, or frequent hitches). Only steps down,
-// so it never oscillates. Starts once loading is finished, so it normally
-// settles during the start countdown rather than mid-race.
+// Auto quality: steps down one level when the game cannot hold ~60 FPS.
+// It has to tell a device that is steadily too slow from one that just hiccuped
+// (a background program, a driver stall), because every step costs a small
+// hitch of its own. So it looks at the typical frame (the median) and at the
+// slowest tenth, over 1.25 s windows, and only acts when two windows in a row
+// are bad. Single long frames are ignored. It only ever steps down within a
+// race, so it cannot oscillate. It starts when loading has finished, which
+// puts its first decision inside the start countdown, not in the race.
 function AutoQuality({ tier, setTier }) {
-  const st = useRef({ t: 0, n: 0, slow: 0, sum: 0, grace: 1 });
+  const st = useRef({ times: [], t: 0, grace: 0.8, bad: 0 });
   useEffect(() => {
-    st.current = { t: 0, n: 0, slow: 0, sum: 0, grace: 1 }; // skip the frames right after a switch
+    st.current = { times: [], t: 0, grace: st.current.fresh === false ? 1.2 : 0.8, bad: 0, fresh: false }; // skip the frames right after a switch
     if (window.__perf) window.__perf.tier = tier;
+    saveAutoTier(tier);
   }, [tier]);
   useFrame((_, dt) => {
     const s = st.current;
-    if (document.hidden || dt > 0.5) return; // tab switches etc. are not the GPU's fault
+    if (document.hidden || dt > 0.25) return; // a stall or a tab switch says nothing about steady load
     if (s.grace > 0) {
       s.grace -= dt;
       return;
     }
+    s.times.push(dt);
     s.t += dt;
-    s.n++;
-    s.sum += dt;
-    if (dt > 1 / 40) s.slow++;
-    if (s.t >= 1.5) {
-      const fps = s.n / s.sum;
-      const hitchy = s.slow / s.n > 0.08;
-      if ((fps < 56 || hitchy) && tier < AUTO_TIERS.length - 1) setTier(tier + 1);
-      s.t = s.n = s.slow = s.sum = 0;
-    }
+    if (s.t < 1.25) return;
+    const sorted = s.times.sort((a, b) => a - b);
+    const median = sorted[sorted.length >> 1];
+    const slowTenth = sorted[Math.floor(sorted.length * 0.9)];
+    const struggling = median > 1 / 55 || slowTenth > 1 / 38;
+    s.bad = struggling ? s.bad + 1 : 0;
+    s.times = [];
+    s.t = 0;
+    // far below target (under ~38 FPS): take two levels at once to get there sooner
+    if (s.bad >= 2 && tier < AUTO_TIERS.length - 1) setTier(Math.min(AUTO_TIERS.length - 1, tier + (median > 1 / 38 ? 2 : 1)));
   });
+  return null;
+}
+
+// Frame pacing. On a fast screen (120/144/165 Hz) the game draws on every 2nd
+// refresh: 60 to 82 evenly spaced frames a second instead of the GPU racing to
+// draw 144. This loop runs on every refresh, so it also keeps measuring the
+// real refresh rate and corrects the pacing if the first guess was wrong.
+function FramePacer({ limit }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const setFrameloop = useThree((s) => s.setFrameloop);
+  useEffect(() => {
+    if (limit === 'max') {
+      setFrameloop('always');
+      return undefined;
+    }
+    let skip = frameSkip(limit);
+    setFrameloop(skip > 1 ? 'demand' : 'always');
+    let n = 0;
+    let last = 0;
+    const gaps = [];
+    let raf = requestAnimationFrame(function tick(t) {
+      if (last) gaps.push(t - last);
+      last = t;
+      if (gaps.length >= 90) {
+        if (!window.__refreshOverride) noteRefreshRate(refreshFromGaps(gaps));
+        gaps.length = 0;
+        const want = frameSkip(limit);
+        if (want !== skip) {
+          skip = want;
+          setFrameloop(skip > 1 ? 'demand' : 'always');
+        }
+      }
+      if (skip > 1 && ++n % skip === 0) invalidate();
+      raf = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [limit, invalidate, setFrameloop]);
   return null;
 }
 
@@ -243,6 +289,9 @@ function Renderer({ theme, quality }) {
   useEffect(() => {
     gl.toneMappingExposure = theme.exposure;
     gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Reading shader logs forces each compile to finish on the spot; in the built
+    // game skip it (a real shader error still shows as a broken material).
+    gl.debug.checkShaderErrors = !import.meta.env.PROD;
     // with post-processing, tone mapping happens in the composer; without it, here
     gl.toneMapping = quality.post ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
   }, [gl, theme, quality.post]);
@@ -253,8 +302,10 @@ function Renderer({ theme, quality }) {
 export const GameView = memo(function GameView({ session, quality: preset, theme, scenery, onFps, onReady }) {
   const rain = session.weather === 'rain';
   const night = theme.time === 'night';
-  const [tier, setTier] = useState(0);
+  // start where this device settled last time (phones never start above level 2)
+  const [tier, setTier] = useState(() => (preset.auto ? startAutoTier(preset.mobile ? 2 : 0) : 0));
   const [warm, setWarm] = useState(false); // shaders compiled, loading screen about to lift
+  const fpsLimit = useMemo(() => getSettings().fpsLimit || 'smooth', []);
   const handleReady = useMemo(() => () => {
     setWarm(true);
     onReady?.();
@@ -274,6 +325,7 @@ export const GameView = memo(function GameView({ session, quality: preset, theme
       camera={{ fov: 62, near: 0.1, far: 6000, position: [session.local.render.pos.x, 5, session.local.render.pos.z - 10] }}
       style={{ position: 'absolute', inset: 0 }}
     >
+      <FramePacer limit={fpsLimit} />
       <Warmup onReady={handleReady} post={quality.post} />
       {preset.auto && warm && <AutoQuality tier={tier} setTier={setTier} />}
       <Renderer theme={theme} quality={quality} />
@@ -281,11 +333,12 @@ export const GameView = memo(function GameView({ session, quality: preset, theme
       <Atmosphere theme={theme} rain={rain} />
       <SunAndShadows theme={theme} session={session} quality={quality} rain={rain} />
       <Reflections theme={theme} />
-      <MergeStatic deps={[session.track, theme, rain, scenery, quality.shadows, quality.scenery]}>
+      <MergeStatic deps={[session.track, theme, rain, scenery, quality.shadows > 0, quality.scenery]}>
         <TrackMesh track={session.track} theme={theme} wet={rain} quality={quality} />
         <Scenery track={session.track} theme={theme} scenery={scenery} quality={quality} />
       </MergeStatic>
       <Cars session={session} night={night || rain} />
+      <ItemsFx session={session} />
       <SkidMarks session={session} />
       <TyreSmoke session={session} night={night} />
       <Sparks session={session} />

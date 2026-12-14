@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { getCar, CAR_IDS } from '../shared/cars.js';
 import { getTrackDef, TRACK_IDS } from '../shared/tracks.js';
 import { buildTrack, gridSlot, ProgressTracker } from '../shared/trackMath.js';
+import { ItemWorld } from '../shared/items.js';
 import {
   MAX_PLAYERS_LIMIT, MIN_LAPS, MAX_LAPS, MP_COUNTDOWN_MS, RECONNECT_GRACE_MS, FINISH_GRACE_MS,
   SNAP_RATE_HZ, ST, randomCode, isValidCode, sanitizeName,
@@ -149,7 +150,11 @@ export class RoomManager {
     room.raceNo++;
     room.phase = 'countdown';
     const startAt = now() + MP_COUNTDOWN_MS;
-    room.race = { track, startAt, firstFinish: 0, finishOrder: [], endedAt: 0, raceNo: room.raceNo };
+    room.race = {
+      track, startAt, firstFinish: 0, finishOrder: [], endedAt: 0, raceNo: room.raceNo, lastTick: now(),
+      // power-ups: the server owns the boxes, the rolls, the slicks, the rockets and the hits
+      items: room.settings.items ? new ItemWorld(track) : null,
+    };
     // grid order: join order
     const ordered = [...room.players.values()].sort((a, b) => a.joinedAt - b.joinedAt);
     ordered.forEach((p, i) => {
@@ -164,7 +169,9 @@ export class RoomManager {
       p.place = 0;
       p.dnf = false;
       p.strikes = 0;
+      p.rank = i + 1;
       p.ready = p.id === room.hostId;
+      room.race.items?.addPlayer(p.id);
     });
     this.log(`[race] ${room.code} countdown (${ordered.length} players, ${track.def.name}, ${room.settings.laps} laps)`);
     this.broadcastRoom(room);
@@ -232,12 +239,15 @@ export class RoomManager {
     if (room.phase === 'racing' && player.tracker && !player.finishTime) {
       const raceMs = t - race.startAt;
       const ev = player.tracker.update(x, z, raceMs);
+      // item boxes and slicks are judged from this validated position
+      race.items?.move(player.id, x, z, player.tracker.lastS, player.tracker.lateral, t, player.rank || 1, race.items.players.size);
       if (ev.checkpoint >= 0) {
         const sock = this.io.sockets.sockets.get(player.socketId);
         sock?.emit('race:checkpoint', { cp: ev.checkpoint, lap: player.tracker.lap, lapTime: ev.lapTime, lapCompleted: ev.lapCompleted });
       }
       if (ev.finished) {
         player.finishTime = raceMs;
+        race.items?.setActive(player.id, false);
         race.finishOrder.push(player.id);
         player.place = race.finishOrder.length;
         if (!race.firstFinish) race.firstFinish = t;
@@ -251,6 +261,32 @@ export class RoomManager {
   grantRespawn(room, player) {
     if (room.phase !== 'racing') return;
     player.respawnGrant = now() + 1500;
+  }
+
+  // ---------------------------------------------------------------- items
+  // "Use item" from a client. The server checks the player really holds one.
+  useItem(room, player) {
+    const items = room.race?.items;
+    if (!items || room.phase !== 'racing') return 'No items in this race';
+    if (player.finishTime || !player.lastValid || !player.state) return 'Cannot use an item now';
+    // heading from the last accepted orientation: forward = q * (0,0,1)
+    const st = player.state;
+    const fx = 2 * (st[ST.QX] * st[ST.QZ] + st[ST.QW] * st[ST.QY]);
+    const fz = 1 - 2 * (st[ST.QX] * st[ST.QX] + st[ST.QY] * st[ST.QY]);
+    const ok = items.use(player.id, now(), { x: player.lastValid.x, z: player.lastValid.z, yaw: Math.atan2(fx, fz) });
+    this.flushItems(room);
+    return ok ? null : 'No item ready';
+  }
+
+  flushItems(room) {
+    const ev = room.race?.items?.drain();
+    if (ev?.length) this.io.to(room.code).emit('item:ev', ev);
+  }
+
+  // Full item state for a client that (re)joins a running race.
+  itemSync(room, socket) {
+    const items = room.race?.items;
+    if (items && (room.phase === 'racing' || room.phase === 'countdown')) socket.emit('item:sync', items.snapshot());
   }
 
   standings(room) {
@@ -295,8 +331,16 @@ export class RoomManager {
       }
       if (room.phase === 'racing' || room.phase === 'countdown') {
         if (room.phase === 'racing') this.checkRaceEnd(room);
+        if (!room.race) continue; // the race just ended
         const standings = room.phase === 'racing' ? this.standings(room) : [];
         const pos = new Map(standings.map((p, i) => [p.id, i + 1]));
+        standings.forEach((p, i) => (p.rank = i + 1));
+        const items = room.race.items;
+        if (items && room.phase === 'racing') {
+          items.tick(t, t - room.race.lastTick);
+          this.flushItems(room);
+        }
+        room.race.lastTick = t;
         const players = [];
         for (const p of room.players.values()) {
           players.push({
@@ -311,7 +355,10 @@ export class RoomManager {
             pr: p.tracker ? Math.round(p.tracker.progress * 1000) / 1000 : 0,
           });
         }
-        this.io.to(room.code).volatile.emit('snap', { t, players });
+        const snap = { t, players };
+        const rk = items?.rocketStates();
+        if (rk?.length) snap.rk = rk;
+        this.io.to(room.code).volatile.emit('snap', snap);
       }
     }
   }
@@ -395,6 +442,8 @@ export function sanitizeSettings(s = {}) {
     maxPlayers: clampInt(s.maxPlayers, 2, MAX_PLAYERS_LIMIT, 4),
     weather: s.weather === 'rain' ? 'rain' : 'clear',
     collisions: s.collisions !== false,
+    items: s.items !== false, // power-up boxes on the track
+    handling: s.handling === 'sim' ? 'sim' : 'arcade', // same for everyone in the room
   };
 }
 

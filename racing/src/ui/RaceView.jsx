@@ -1,6 +1,6 @@
 // Shared race screen for single player and multiplayer: creates the
 // RaceSession (after Rapier loads), renders the 3D view, HUD and pause menu.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useState } from 'react';
 import { GameView } from '../game/GameView.jsx';
 import { RaceSession, loadRapier } from '../game/RaceSession.js';
 import { HUD } from './HUD.jsx';
@@ -12,6 +12,27 @@ import { input } from '../input/Input.js';
 import { Button } from './components.jsx';
 import { SettingsPanel } from './Settings.jsx';
 import { audio } from '../audio/AudioEngine.js';
+import { TouchControls } from './TouchControls.jsx';
+import { isTouchDevice, wantsTouchControls } from './device.js';
+
+// If anything in the 3D scene throws while rendering, show what happened
+// instead of leaving a blank page.
+class SceneBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  componentDidCatch(error) {
+    console.error('[race view]', error);
+    this.props.onError?.(error);
+  }
+  render() {
+    return this.state.error ? null : this.props.children;
+  }
+}
 
 export function RaceView({ options, roster, onQuit, onRestart, overlay, mp = false }) {
   const [session, setSession] = useState(null);
@@ -27,7 +48,13 @@ export function RaceView({ options, roster, onQuit, onRestart, overlay, mp = fal
       session?.begin();
     }, 250);
   }, [session]);
-  const quality = useMemo(() => QUALITY[useSettings.getState().quality] || QUALITY.auto, []);
+  const quality = useMemo(() => {
+    const q = QUALITY[useSettings.getState().quality] || QUALITY.auto;
+    // phones: thinner scenery and a lower starting tier (see GameView), Auto adapts from there
+    return q.auto && isTouchDevice() ? { ...q, scenery: 0.5, mobile: true } : q;
+  }, []);
+  const touchSetting = useSettings((s) => s.touchControls);
+  const touch = wantsTouchControls(touchSetting);
   const def = getTrackDef(options.trackId);
   const theme = useMemo(() => getTheme(def.scenery), [def.scenery]);
 
@@ -89,9 +116,19 @@ export function RaceView({ options, roster, onQuit, onRestart, overlay, mp = fal
   return (
     <div className="screen" style={{ background: '#000' }}>
       {session && (
-        <GameView session={session} quality={quality} theme={theme} scenery={def.scenery} onFps={setFps} onReady={onViewReady} />
+        <SceneBoundary onError={(e) => setError(String(e?.message || e))}>
+          <GameView session={session} quality={quality} theme={theme} scenery={def.scenery} onFps={setFps} onReady={onViewReady} />
+        </SceneBoundary>
       )}
-      {session && ready && <HUD session={session} fps={fps} />}
+      {session && ready && <HUD session={session} fps={fps} touch={touch} />}
+      {session && ready && touch && !paused && <TouchControls />}
+      {touch && (
+        <div className="rotate-hint">
+          <div className="phone" />
+          <b>Turn your phone sideways</b>
+          <span>The race is played in landscape.</span>
+        </div>
+      )}
       {(!session || !ready) && <Loading text={`Loading ${def.name}`} />}
       {session && overlay?.(session)}
       {paused && (

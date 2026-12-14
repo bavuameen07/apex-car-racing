@@ -1,10 +1,13 @@
 import { TopBar, Seg, Slider, Button } from './components.jsx';
-import { useSettings } from '../state/settings.js';
+import { useState } from 'react';
+import { useSettings, savedAutoTier, saveAutoTier, AUTO_TIERS } from '../state/settings.js';
 import { audio } from '../audio/AudioEngine.js';
+import { getRefreshRate, frameSkip } from './device.js';
 import { sanitizeName } from '../../shared/protocol.js';
 
 export function SettingsPanel({ compact = false }) {
   const s = useSettings();
+  const [autoLevel, setAutoLevel] = useState(savedAutoTier);
   return (
     <div className="grid" style={{ gridTemplateColumns: compact ? '1fr' : 'repeat(auto-fit, minmax(340px, 1fr))', gap: 18 }}>
       {!compact && (
@@ -21,8 +24,47 @@ export function SettingsPanel({ compact = false }) {
         <span className="label">Quality</span>
         <Seg value={s.quality} options={[{ value: 'auto', label: 'Auto (60 FPS)' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }]} onChange={(v) => s.set({ quality: v })} />
         <span className="muted" style={{ fontSize: 13 }}>
-          Auto: starts high and lowers resolution, then effects, until the game holds 60 FPS (recommended for laptops). Low: no shadows or post effects. Medium: shadows + bloom + speed blur. High: adds ambient occlusion, SMAA. Ultra: high-res shadows, denser scenery, 2× pixel ratio. {compact && 'Applies on next race.'}
+          Auto: lowers resolution, then effects, until the game holds 60 FPS, and remembers the result for this device (recommended for laptops and phones). Low: no shadows or post effects. Medium: shadows + bloom + speed blur. High: adds ambient occlusion, SMAA. Ultra: high-res shadows, denser scenery, 2× pixel ratio. {compact && 'Applies on next race.'}
         </span>
+        <span className="label">Handling (single player)</span>
+        <Seg value={s.handling || 'arcade'} options={[{ value: 'arcade', label: 'Arcade' }, { value: 'sim', label: 'Simulation' }]} onChange={(v) => s.set({ handling: v })} />
+        <span className="muted" style={{ fontSize: 13 }}>
+          Arcade: grippy, forgiving, drift boosts, light damage. Simulation: less grip and no assists. In multiplayer the host chooses for the room.
+        </span>
+        <span className="label">Frame rate</span>
+        <Seg
+          value={s.fpsLimit || 'smooth'}
+          options={[
+            { value: 'smooth', label: `Smooth (${Math.round(getRefreshRate() / frameSkip('smooth'))} FPS)` },
+            { value: 'max', label: `Maximum (${getRefreshRate()} FPS)` },
+          ]}
+          onChange={(v) => s.set({ fpsLimit: v })}
+        />
+        <span className="muted" style={{ fontSize: 13 }}>
+          This screen refreshes {getRefreshRate()} times a second. Smooth draws evenly spaced frames at 60 FPS or just above, which keeps laptops and phones cool. Maximum draws every refresh.
+        </span>
+        {s.quality === 'auto' && (
+          <div className="row wrap" style={{ gap: 10 }}>
+            <span className="muted" style={{ fontSize: 13 }}>
+              Auto is at level {AUTO_TIERS.length - autoLevel} of {AUTO_TIERS.length} on this device.
+            </span>
+            {autoLevel > 0 && (
+              <Button
+                className="small"
+                onClick={() => {
+                  saveAutoTier(0);
+                  setAutoLevel(0);
+                }}
+              >
+                Test again from the top
+              </Button>
+            )}
+          </div>
+        )}
+        <span className="label">Touch controls</span>
+        <Seg value={s.touchControls || 'auto'} options={[{ value: 'auto', label: 'Auto' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} onChange={(v) => s.set({ touchControls: v })} />
+        <span className="label">Auto accelerate (touch)</span>
+        <Seg value={s.autoGas !== false} options={[{ value: true, label: 'On' }, { value: false, label: 'Off (gas pedal)' }]} onChange={(v) => s.set({ autoGas: v })} />
         <span className="label">Gearbox</span>
         <Seg value={s.gearbox || 'auto'} options={[{ value: 'auto', label: 'Automatic' }, { value: 'manual', label: 'Manual (Q / E)' }]} onChange={(v) => s.set({ gearbox: v })} />
         <span className="label">Camera</span>

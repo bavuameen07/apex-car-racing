@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { CarModel } from '../game/car/CarModel.jsx';
 import { getCar } from '../../shared/cars.js';
 
-function Turntable({ carId, spin }) {
+function Turntable({ carId, spin, startYaw = -0.6 }) {
   const spec = getCar(carId);
   const render = useMemo(
     () => ({
@@ -27,7 +27,7 @@ function Turntable({ carId, spin }) {
     }),
     [],
   );
-  const yaw = useRef(-0.6);
+  const yaw = useRef(startYaw);
   useFrame((state, dt) => {
     yaw.current += dt * spin;
     render.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw.current);
@@ -36,27 +36,27 @@ function Turntable({ carId, spin }) {
   return <CarModel key={carId} spec={spec} render={render} />;
 }
 
-export function Showroom({ carId, spin = 0.25, camera = [5.6, 2.1, 6.2], style }) {
+export function Showroom({ carId, spin = 0.25, camera = [5.6, 2.1, 6.2], style, yaw = -0.6, background = '#07080c', fill = 0.25, exposure = 1.05 }) {
   return (
     <Canvas
       shadows
-      dpr={[1, 1.75]}
+      dpr={[1, 1.25]}
       camera={{ position: camera, fov: 34 }}
-      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
+      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: exposure }}
       style={style}
       onCreated={({ camera: cam }) => cam.lookAt(0, 0.5, 0)}
     >
-      <color attach="background" args={['#07080c']} />
-      <fog attach="fog" args={['#07080c', 12, 30]} />
-      <ambientLight intensity={0.25} />
+      <color attach="background" args={[background]} />
+      <fog attach="fog" args={[background, 12, 30]} />
+      <ambientLight intensity={fill} />
       <spotLight position={[4, 9, 3]} angle={0.5} penumbra={0.8} intensity={180} castShadow shadow-mapSize={[1024, 1024]} />
       <spotLight position={[-6, 4, -4]} angle={0.6} penumbra={1} intensity={60} color="#ff3045" />
-      <Turntable carId={carId} spin={spin} />
+      <Turntable carId={carId} spin={spin} startYaw={yaw} />
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
         <planeGeometry args={[60, 60]} />
         <MeshReflectorMaterial
           blur={[300, 80]}
-          resolution={1024}
+          resolution={512}
           mixBlur={1}
           mixStrength={18}
           roughness={0.85}

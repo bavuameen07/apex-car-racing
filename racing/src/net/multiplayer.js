@@ -95,7 +95,7 @@ export function initMultiplayer() {
   s.on('session:replaced', () => {
     useMP.setState({ room: null, playerId: null, replaced: true, error: 'This room was opened in another tab or window.' });
   });
-  for (const ev of ['snap', 'race:countdown', 'race:correct', 'race:checkpoint', 'race:finish', 'race:results', 'hit']) {
+  for (const ev of ['snap', 'race:countdown', 'race:correct', 'race:checkpoint', 'race:finish', 'race:results', 'hit', 'item:ev', 'item:sync']) {
     s.on(ev, (d) => netBus.emit(ev, d));
   }
 }

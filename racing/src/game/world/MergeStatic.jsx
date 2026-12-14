@@ -29,7 +29,10 @@ function optedOut(o, root) {
 
 function prepare(mesh, rel) {
   let g = mesh.geometry.clone();
-  for (const name of Object.keys(g.attributes)) if (!KEEP.includes(name)) g.deleteAttribute(name);
+  // vertex-coloured materials (mountains, mesas) need their colours kept
+  const colored = !!mesh.material.vertexColors;
+  for (const name of Object.keys(g.attributes)) if (!KEEP.includes(name) && !(colored && name === 'color')) g.deleteAttribute(name);
+  if (colored && !g.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
   if (!g.attributes.normal) g.computeVertexNormals();
   if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
   g.morphAttributes = {};
@@ -76,9 +79,16 @@ export function MergeStatic({ children, deps = [] }) {
       m.name = 'merged';
       root.add(m);
       added.push(m);
+      // the merged mesh never moves inside this group: skip rebuilding its local matrix
+      m.matrixAutoUpdate = false;
+      m.updateMatrix();
       for (const o of meshes) {
         o.visible = false;
         o.userData.merged = true;
+        // hidden stand-ins: three.js would still recompute their matrices every frame
+        o.updateMatrix();
+        o.matrixAutoUpdate = false;
+        o.matrixWorldAutoUpdate = false;
         hidden.push(o);
       }
     }
@@ -90,6 +100,8 @@ export function MergeStatic({ children, deps = [] }) {
       for (const o of hidden) {
         o.visible = true;
         o.userData.merged = false;
+        o.matrixAutoUpdate = true;
+        o.matrixWorldAutoUpdate = true;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

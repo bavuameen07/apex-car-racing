@@ -4,11 +4,12 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node tests/tracks.test.mjs && node tests/physics.test.mjs && node tests/multiplayer.test.mjs",
+    "test": "node tests/tracks.test.mjs && node tests/items.test.mjs && node tests/physics.test.mjs && node tests/multiplayer.test.mjs",
     "dev": "node scripts/dev.js",
     "build": "vite build",
     "start": "node server/index.js",
-    "preview": "npm run build && npm start"
+    "preview": "npm run build && npm start",
+    "thumbs": "node scripts/make-thumbs.mjs"
   },
   "keywords": [],
   "author": "",

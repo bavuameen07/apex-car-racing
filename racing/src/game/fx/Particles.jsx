@@ -8,6 +8,14 @@ import { softSpriteTexture } from '../world/textures.js';
 const v1 = new THREE.Vector3();
 const v2 = new THREE.Vector3();
 
+// '#rrggbb' -> cached THREE.Color (particle colours arrive as strings)
+const colorCache = new Map();
+function rgb(hex) {
+  let c = colorCache.get(hex);
+  if (!c) colorCache.set(hex, (c = new THREE.Color(hex)));
+  return c;
+}
+
 const pointsVert = /* glsl */ `
   attribute float aSize;
   attribute float aAlpha;
@@ -122,6 +130,7 @@ const wheelTmp = [new THREE.Vector3(), new THREE.Vector3()];
 export function TyreSmoke({ session, night }) {
   const sys = usePointsSystem(900, false);
   const acc = useRef(0);
+  const dustTick = useRef(0);
   useEffect(() => () => {
     sys.geo.dispose();
     sys.mat.dispose();
@@ -132,12 +141,42 @@ export function TyreSmoke({ session, night }) {
     // for a laptop GPU, so: modest rate, short life, and only near the player.
     const emit = acc.current > 1 / 24;
     if (emit) acc.current = 0;
+    // one-shot puffs queued by the session (landings, explosions, oil splashes)
+    const q = session.fxSmoke;
+    while (q.length) {
+      const e = q.shift();
+      const c = rgb(e.color || '#b9b4aa');
+      const k = night ? 0.6 : 1;
+      for (let i = 0; i < (e.n || 6); i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = Math.random() * (e.spread || 2);
+        spawn(sys, {
+          x: e.x + Math.cos(a) * 0.4, y: e.y ?? 0.3, z: e.z + Math.sin(a) * 0.4,
+          vx: Math.cos(a) * sp, vy: 0.5 + Math.random() * 1.6, vz: Math.sin(a) * sp,
+          max: (e.life || 0.9) * (0.7 + Math.random() * 0.6), size: (e.size || 1.4) * (0.7 + Math.random() * 0.6), grow: 2.2, drag: 1.8, grav: -0.1,
+          r: c.r * k, g: c.g * k, b: c.b * k, a: 0.5,
+        });
+      }
+    }
+    dustTick.current = (dustTick.current + 1) % 3;
     if (emit) {
       const me = session.local.render.pos;
       for (const c of session.cars) {
         const r = c.render;
         if (!r.visible) continue;
         if (c !== session.local && r.pos.distanceToSquared(me) > 110 * 110) continue;
+        // dust trail on dirt, sand, mud and off the road (16 Hz, one soft puff per car)
+        if (r.loose && r.dust && r.speed > 6 && dustTick.current !== 0) {
+          const dc = rgb(r.dust);
+          const k = night ? 0.5 : 1;
+          v1.set((Math.random() - 0.5) * c.spec.track, -0.55, -c.spec.wheelBase / 2 - 0.3).applyQuaternion(r.quat).add(r.pos);
+          spawn(sys, {
+            x: v1.x, y: 0.3, z: v1.z,
+            vx: (Math.random() - 0.5) * 1.2, vy: 0.7 + Math.random() * 0.9, vz: (Math.random() - 0.5) * 1.2,
+            max: 0.7 + Math.random() * 0.5, size: 1.3, grow: 2.6, drag: 1.6, grav: -0.1,
+            r: dc.r * k, g: dc.g * k, b: dc.b * k, a: 0.1 + Math.min(0.12, r.speed / 300),
+          });
+        }
         const shade = night ? 0.45 : 0.85;
         if (r.skid > 0.42 && r.speed > 3) {
           const w = rearWheels(c, wheelTmp);
@@ -176,6 +215,22 @@ export function Sparks({ session }) {
     const q = session.fx;
     while (q.length) {
       const e = q.shift();
+      if (e.type === 'burst') {
+        // coloured burst: item pick-ups, explosions, shield pops
+        const c = rgb(e.color || '#ffffff');
+        for (let i = 0; i < (e.n || 20); i++) {
+          const a = Math.random() * Math.PI * 2;
+          const el = Math.random() * Math.PI * 0.5;
+          const sp = (e.speed || 8) * (0.35 + Math.random() * 0.65);
+          spawn(sys, {
+            x: e.pos.x, y: e.pos.y, z: e.pos.z,
+            vx: Math.cos(a) * Math.cos(el) * sp, vy: Math.sin(el) * sp, vz: Math.sin(a) * Math.cos(el) * sp,
+            max: (e.life || 0.6) * (0.6 + Math.random() * 0.6), size: (e.size || 0.18) * (0.7 + Math.random() * 0.7), grow: -0.1, drag: 1.2, grav: e.grav ?? 9,
+            r: c.r, g: c.g, b: c.b, a: 1,
+          });
+        }
+        continue;
+      }
       if (e.type !== 'sparks') continue;
       const n = Math.min(70, Math.round(10 + e.strength * 4));
       for (let i = 0; i < n; i++) {

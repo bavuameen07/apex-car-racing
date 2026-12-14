@@ -164,6 +164,9 @@ export function createServer() {
           log(`[room] ${r.code}: ${existing.name} reconnected`);
           ack({ ok: true, playerId: existing.id, token: existing.token, room: rooms.roomView(r), rejoined: true });
           rooms.broadcastRoom(r);
+          // back in a running race: collect and be hit again, and get the current item state
+          if (!existing.finishTime) r.race?.items?.setActive(existing.id, true);
+          rooms.itemSync(r, socket);
           return;
         }
       }
@@ -210,6 +213,10 @@ export function createServer() {
       rooms.grantRespawn(room, player);
       ack({ ok: true });
     }));
+    socket.on('item:use', needRoom((data, ack) => {
+      const err = rooms.useItem(room, player);
+      ack(err ? { ok: false, error: err } : { ok: true });
+    }));
 
     // High-frequency state stream (no ack).
     socket.on('st', (arr) => {
@@ -235,6 +242,7 @@ export function createServer() {
       if (room && player && player.socketId === socket.id) {
         player.connected = false;
         player.disconnectedAt = Date.now();
+        room.race?.items?.setActive(player.id, false); // a ghost car neither collects nor gets hit
         log(`[room] ${room.code}: ${player.name} disconnected (${reason})`);
         if (room.hostId === player.id) {
           // hand host to a connected player, if any

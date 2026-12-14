@@ -69,6 +69,37 @@ export const THEMES = {
     exposure: 0.95,
     clouds: 0.7,
   },
+  beach: {
+    time: 'day',
+    sun: [160, 300, -140],
+    sunColor: '#fff3dc',
+    sunIntensity: 2.3,
+    hemi: ['#a9d9ff', '#cfae72', 0.6],
+    fog: ['#a8d8f2', 650, 3200],
+    sky: { turbidity: 3, rayleigh: 0.8, mie: 0.003, mieG: 0.8 },
+    ground: 'sand',
+    barrier: 'wood',
+    lanes: 2,
+    exposure: 0.8,
+    clouds: 0.9,
+    shoulder: '#f0dcae', // tint of the run-off beside the road
+    sea: '#1ba9ba',
+  },
+  canyon: {
+    time: 'day',
+    sun: [-260, 190, 150],
+    sunColor: '#ffe6c0',
+    sunIntensity: 3.2,
+    hemi: ['#ffe9cc', '#8e5a38', 0.85],
+    fog: ['#e9c9a4', 300, 1800],
+    sky: { turbidity: 5, rayleigh: 1.6, mie: 0.006, mieG: 0.85 },
+    ground: 'dirt',
+    barrier: 'rock',
+    lanes: 2,
+    exposure: 1.0,
+    clouds: 0.35,
+    shoulder: '#e9c8a8',
+  },
 };
 
 export const getTheme = (scenery) => THEMES[scenery] || THEMES.city;

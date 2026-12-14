@@ -141,7 +141,8 @@ export function groundTexture(kind) {
     grass: ['#3d5a26', '#4a6b2c', '#36511f', '#557a33', '#2f4719'],
     dry: ['#7d7a4a', '#8a8553', '#6c6a3f', '#958f5c', '#5e5c38'],
     alpine: ['#4c5e36', '#5a6c40', '#44542f', '#6d7a52', '#808080'],
-    sand: ['#d8c39a', '#cfb98d', '#e2cfa7', '#c6ae80', '#bfa676'],
+    sand: ['#d0af76', '#c7a46a', '#dabc86', '#bd985e', '#b58f56'],
+    dirt: ['#a8714a', '#b57d52', '#96623e', '#c08a5c', '#8a5836'],
     urban: ['#4a4b46', '#55564f', '#3f403c', '#5e5f58', '#484843'],
     night: ['#1d2420', '#222a24', '#18201b', '#2a322b', '#151b17'],
   };
@@ -237,6 +238,31 @@ export function barrierTexture(kind) {
     ctx.fillRect(0, 0, 256, 64);
     ctx.fillStyle = '#2a2a33';
     ctx.fillRect(0, 0, 256, 6);
+  } else if (kind === 'wood') {
+    // beach fence: sun-bleached planks with a painted top rail
+    for (let i = 0; i < 8; i++) {
+      const tone = 150 + Math.floor(r() * 50);
+      ctx.fillStyle = `rgb(${tone + 40},${tone + 14},${tone - 30})`;
+      ctx.fillRect(i * 32, 0, 32, 64);
+      ctx.fillStyle = 'rgba(60,40,20,0.45)';
+      ctx.fillRect(i * 32, 0, 2, 64);
+    }
+    speckle(ctx, 256, 64, 1500, ['rgba(90,60,30,0.35)', 'rgba(255,240,200,0.25)'], r, 2);
+    ctx.fillStyle = '#19b5c9';
+    ctx.fillRect(0, 0, 256, 9);
+    ctx.fillStyle = '#f3f0e6';
+    ctx.fillRect(0, 9, 256, 4);
+  } else if (kind === 'rock') {
+    // canyon: rough red earth bank
+    ctx.fillStyle = '#9a5a36';
+    ctx.fillRect(0, 0, 256, 64);
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = ['#7f4528', '#b06c44', '#8c4f2e', '#c27d52', '#6e3a21'][Math.floor(r() * 5)];
+      ctx.beginPath();
+      ctx.ellipse(r() * 256, r() * 64, 6 + r() * 16, 4 + r() * 9, r() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    speckle(ctx, 256, 64, 2500, ['#6e3a21', '#c98a5e', '#8a4b2c'], r, 2);
   } else {
     // steel guardrail
     const g = ctx.createLinearGradient(0, 0, 0, 64);
@@ -325,5 +351,212 @@ export function nameTagTexture(text, color = '#ffffff') {
   ctx.fillText(text, 256 + 6, 66);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// Loose road surfaces: dirt, sand, mud. u = across the road, v = along it.
+// Two darker wheel ruts run along the road; no painted lines.
+export function looseRoadTexture(kind) {
+  const key = `loose-${kind}`;
+  if (cache.has(key)) return cache.get(key);
+  const W = 512;
+  const H = 1024;
+  const [c, ctx] = canvas(W, H);
+  const r = rng(kind.length * 17 + 5);
+  const pal = {
+    dirt: { base: '#a97650', tones: ['#9a6844', '#b88560', '#8c5c3a', '#c39068', '#a2714c'], rut: 'rgba(70,40,20,0.30)', stone: ['#d2b497', '#7d5233'] },
+    sand: { base: '#c9a56a', tones: ['#c09b60', '#d3b178', '#b58f56', '#d9b980', '#c7a268'], rut: 'rgba(110,80,40,0.3)', stone: ['#ead9b0', '#a3824e'] },
+    mud: { base: '#5c4631', tones: ['#4f3b29', '#69523a', '#443223', '#735b41', '#59432e'], rut: 'rgba(20,12,6,0.42)', stone: ['#8a7355', '#3a2a1c'] },
+  }[kind] || null;
+  const p = pal || { base: '#a97650', tones: ['#9a6844'], rut: 'rgba(0,0,0,0.3)', stone: ['#fff'] };
+  ctx.fillStyle = p.base;
+  ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 260; i++) {
+    ctx.fillStyle = p.tones[Math.floor(r() * p.tones.length)];
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.ellipse(r() * W, r() * H, 12 + r() * 50, 20 + r() * 90, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  speckle(ctx, W, H, 50000, p.tones, r, 2);
+  // wheel ruts
+  for (const cx of [0.3, 0.7]) {
+    const g = ctx.createLinearGradient((cx - 0.09) * W, 0, (cx + 0.09) * W, 0);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.5, p.rut);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect((cx - 0.09) * W, 0, 0.18 * W, H);
+  }
+  // pebbles
+  for (let i = 0; i < 500; i++) {
+    ctx.fillStyle = p.stone[Math.floor(r() * p.stone.length)];
+    ctx.beginPath();
+    ctx.arc(r() * W, r() * H, 0.8 + r() * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (kind === 'mud') {
+    // wet patches catch the light
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = 'rgba(150,130,105,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(r() * W, r() * H, 10 + r() * 40, 16 + r() * 60, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // soft edges where the road meets the land
+  const e = ctx.createLinearGradient(0, 0, W, 0);
+  e.addColorStop(0, 'rgba(0,0,0,0.22)');
+  e.addColorStop(0.06, 'rgba(0,0,0,0)');
+  e.addColorStop(0.94, 'rgba(0,0,0,0)');
+  e.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = e;
+  ctx.fillRect(0, 0, W, H);
+  const map = finish(c);
+  const [bc, bctx] = canvas(256, 512);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 256, 512);
+  speckle(bctx, 256, 512, 26000, ['#505050', '#b0b0b0', '#686868', '#989898'], r, 2.4);
+  const bump = finish(bc, { srgb: false });
+  const res = { map, bump };
+  cache.set(key, res);
+  return res;
+}
+
+// Ramp deck: timber planks with warning chevrons pointing up the ramp.
+export function rampTexture() {
+  if (cache.has('ramp')) return cache.get('ramp');
+  const [c, ctx] = canvas(512, 256);
+  const r = rng(77);
+  for (let i = 0; i < 16; i++) {
+    const tone = 120 + Math.floor(r() * 50);
+    ctx.fillStyle = `rgb(${tone + 50},${tone + 12},${tone - 40})`;
+    ctx.fillRect(i * 32, 0, 32, 256);
+    ctx.fillStyle = 'rgba(40,24,10,0.5)';
+    ctx.fillRect(i * 32, 0, 2, 256);
+  }
+  speckle(ctx, 512, 256, 5000, ['rgba(60,36,14,0.35)', 'rgba(255,230,180,0.2)'], r, 2);
+  // chevrons (v runs up the ramp)
+  ctx.fillStyle = '#ffd23f';
+  for (let k = 0; k < 2; k++) {
+    const y = 60 + k * 110;
+    ctx.beginPath();
+    ctx.moveTo(40, y + 50);
+    ctx.lineTo(256, y);
+    ctx.lineTo(472, y + 50);
+    ctx.lineTo(472, y + 80);
+    ctx.lineTo(256, y + 30);
+    ctx.lineTo(40, y + 80);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const t = finish(c);
+  cache.set('ramp', t);
+  return t;
+}
+
+// Item box faces: bright panel with a question mark.
+export function itemBoxTexture() {
+  if (cache.has('itembox')) return cache.get('itembox');
+  const [c, ctx] = canvas(256, 256);
+  const g = ctx.createLinearGradient(0, 0, 256, 256);
+  g.addColorStop(0, '#ffcf3a');
+  g.addColorStop(0.5, '#ff8a1f');
+  g.addColorStop(1, '#ff3d6e');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = '#ffffff';
+  ctx.strokeRect(14, 14, 228, 228);
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.fillRect(22, 22, 212, 90);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 170px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(120,30,0,0.6)';
+  ctx.shadowBlur = 12;
+  ctx.fillText('?', 128, 140);
+  const t = finish(c, { repeat: false });
+  cache.set('itembox', t);
+  return t;
+}
+
+// Oil slick: dark blob with a faint rainbow sheen and a soft edge.
+export function oilTexture() {
+  if (cache.has('oil')) return cache.get('oil');
+  const [c, ctx] = canvas(256, 256);
+  const r = rng(31);
+  ctx.clearRect(0, 0, 256, 256);
+  const blob = (x, y, rad, col) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, col);
+    g.addColorStop(0.75, col);
+    g.addColorStop(1, 'rgba(8,8,14,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  blob(128, 128, 96, 'rgba(8,8,14,0.96)');
+  for (let i = 0; i < 9; i++) {
+    const a = r() * Math.PI * 2;
+    blob(128 + Math.cos(a) * 70, 128 + Math.sin(a) * 70, 26 + r() * 22, 'rgba(8,8,14,0.96)');
+  }
+  // sheen
+  ctx.globalCompositeOperation = 'source-atop';
+  const sh = ctx.createLinearGradient(40, 40, 216, 216);
+  sh.addColorStop(0, 'rgba(120,80,255,0.0)');
+  sh.addColorStop(0.35, 'rgba(120,80,255,0.35)');
+  sh.addColorStop(0.5, 'rgba(60,220,220,0.3)');
+  sh.addColorStop(0.65, 'rgba(255,170,80,0.25)');
+  sh.addColorStop(1, 'rgba(255,170,80,0)');
+  ctx.fillStyle = sh;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = 'source-over';
+  const t = finish(c, { repeat: false });
+  cache.set('oil', t);
+  return t;
+}
+
+// Sticky slime: bright green goo with bubbles and a soft edge.
+export function slimeTexture() {
+  if (cache.has('slime')) return cache.get('slime');
+  const [c, ctx] = canvas(256, 256);
+  const r = rng(57);
+  const blob = (x, y, rad, col) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, col);
+    g.addColorStop(0.8, col);
+    g.addColorStop(1, 'rgba(70,160,30,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  blob(128, 128, 92, 'rgba(96,196,44,0.95)');
+  for (let i = 0; i < 10; i++) {
+    const a = r() * Math.PI * 2;
+    blob(128 + Math.cos(a) * 72, 128 + Math.sin(a) * 72, 20 + r() * 24, 'rgba(96,196,44,0.95)');
+  }
+  ctx.globalCompositeOperation = 'source-atop';
+  blob(110, 104, 60, 'rgba(160,236,90,0.55)');
+  for (let i = 0; i < 16; i++) {
+    const x = 60 + r() * 136;
+    const y = 60 + r() * 136;
+    const rad = 4 + r() * 10;
+    ctx.fillStyle = 'rgba(40,110,20,0.35)';
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(235,255,210,0.75)';
+    ctx.beginPath();
+    ctx.arc(x - rad * 0.3, y - rad * 0.3, rad * 0.32, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  const t = finish(c, { repeat: false });
+  cache.set('slime', t);
   return t;
 }

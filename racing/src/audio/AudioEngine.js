@@ -403,6 +403,90 @@ class AudioEngine {
     this.tone(220, 0.2, 'ui', 0.2, 'square');
   }
 
+  // ------------------------------------------------------ items & jumps
+  // vol scales with distance for things that happen to other cars (0..1)
+  itemPickup() {
+    [1318, 1568, 2093].forEach((f, i) => this.tone(f, 0.09, 'effects', 0.16, 'triangle', i * 0.05));
+  }
+  itemReady(kind) {
+    const base = { turbo: 880, rocket: 660, oil: 440, shield: 990, slime: 392, ball: 523 }[kind] || 880;
+    this.tone(base, 0.12, 'effects', 0.2, 'square');
+    this.tone(base * 1.5, 0.2, 'effects', 0.16, 'triangle', 0.09);
+  }
+  itemUse(kind, vol = 1) {
+    if (!this.ctx || vol <= 0.02) return;
+    if (kind === 'turbo') {
+      this.whoosh();
+      this.tone(180, 0.5, 'effects', 0.25 * vol, 'sawtooth');
+    } else if (kind === 'rocket') {
+      this.sweep(900, 220, 0.45, 0.35 * vol, 'sawtooth');
+      this.blowOff(0.4 * vol);
+    } else if (kind === 'oil') {
+      this.sweep(300, 90, 0.3, 0.3 * vol, 'sine');
+      this.blowOff(0.2 * vol);
+    } else if (kind === 'shield') {
+      [523, 784, 1046].forEach((f, i) => this.tone(f, 0.5, 'effects', 0.12 * vol, 'sine', i * 0.04));
+    } else if (kind === 'slime') {
+      this.sweep(520, 140, 0.28, 0.3 * vol, 'triangle'); // wet splat
+      this.blowOff(0.18 * vol);
+    } else if (kind === 'ball') {
+      this.impact(7 * vol, true); // heavy clang as it is launched
+      this.sweep(120, 60, 0.5, 0.45 * vol, 'sine');
+    }
+  }
+  // stuck in slime: a long squelch
+  stuckInSlime(vol = 1) {
+    if (vol <= 0.02) return;
+    this.sweep(300, 90, 0.7, 0.35 * vol, 'triangle');
+    this.blowOff(0.2 * vol);
+  }
+  // cannonball bouncing off a wall
+  ballBounce(vol = 1) {
+    if (vol <= 0.05) return;
+    this.impact(5 * vol, true);
+  }
+  explosion(vol = 1) {
+    if (vol <= 0.02) return;
+    this.impact(16 * vol, false);
+    this.sweep(160, 30, 0.7, 0.6 * vol, 'sine');
+  }
+  shieldBlock(vol = 1) {
+    if (vol <= 0.02) return;
+    [1568, 1175, 784].forEach((f, i) => this.tone(f, 0.25, 'effects', 0.16 * vol, 'triangle', i * 0.05));
+    this.blowOff(0.25 * vol);
+  }
+  spinOut(vol = 1) {
+    if (vol <= 0.02) return;
+    this.sweep(1500, 500, 0.9, 0.16 * vol, 'sawtooth'); // long tyre squeal
+  }
+  land(airTime) {
+    if (!this.ctx) return;
+    const k = clamp(airTime / 1.2, 0.25, 1);
+    this.sweep(95, 40, 0.22, 0.7 * k, 'sine');
+    this.blowOff(0.12 * k);
+  }
+  driftBoost(level) {
+    this.whoosh();
+    this.tone(level > 1 ? 1320 : 990, 0.18, 'effects', 0.16, 'triangle');
+  }
+  // pitch sweep helper
+  sweep(from, to, dur, vol = 0.3, type = 'sine', bus = 'effects') {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(from, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, vol), t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.buses[bus]);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+
   // ambient bed (city hum / waves / rain)
   setAmbient(kind, rain) {
     if (!this.ctx) this.init();

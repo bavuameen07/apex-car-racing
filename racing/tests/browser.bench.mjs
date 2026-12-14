@@ -5,9 +5,10 @@
 //      VIEWPORT=1920x1080, THROTTLE=4 (CPU slowdown factor).
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
+import { TRACK_IDS } from '../shared/tracks.js';
 const BASE = process.argv[2] || 'http://localhost:3001';
 const QUALITY = process.argv[3] || 'high';
-const TRACKS = (process.argv[4] || 'metro,alpine,neon,grandprix,coastal').split(',');
+const TRACKS = process.argv[4] ? process.argv[4].split(',') : TRACK_IDS;
 const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome'].find((p) => fs.existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.env.CAPPED ? [] : ['--disable-gpu-vsync', '--disable-frame-rate-limit'])] });

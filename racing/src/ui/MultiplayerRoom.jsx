@@ -107,6 +107,8 @@ function MPRace({ room, me, playerId, onLeave }) {
     laps: room.settings.laps,
     weather: room.settings.weather,
     collisions: room.settings.collisions,
+    items: room.settings.items,
+    handling: room.settings.handling,
     carId: me.car,
     playerName: me.name,
     playerId,

@@ -47,6 +47,27 @@ const PROFILES = {
     cabinWidth: 0.82,
     wing: 'none',
   },
+  // pickup: tall body, cab forward of an open load bed, high ground clearance
+  truck: {
+    body: [[-1, 0.5], [-1.0, 1.02], [-0.96, 1.08], [-0.2, 1.08], [-0.14, 1.14], [0.42, 1.16], [0.9, 1.08], [0.99, 0.98], [1.0, 0.7], [1.0, 0.5]],
+    cabin: [[-0.2, 1.12], [-0.12, 1.68], [0.22, 1.7], [0.46, 1.14]],
+    cabinWidth: 0.86,
+    wing: 'none',
+    bottom: 0.42,
+    rugged: true,
+    bed: true,
+  },
+  // dune buggy: narrow tub, no roof or doors, tubular roll cage, wheels out in the open
+  buggy: {
+    body: [[-1, 0.46], [-1.0, 0.84], [-0.9, 1.0], [-0.5, 1.02], [-0.4, 0.8], [0.3, 0.76], [0.62, 0.72], [0.95, 0.62], [1.0, 0.54], [1.0, 0.44]],
+    cabin: null,
+    bodyWidth: 0.6,
+    wing: 'none',
+    bottom: 0.38,
+    rugged: true,
+    arches: false,
+    cage: true,
+  },
 };
 
 function buildBodyShape(spec, prof) {
@@ -66,12 +87,14 @@ function buildBodyShape(spec, prof) {
     shape.quadraticCurveTo(px + (x - px) * 0.5, py + (y - py) * 0.5 + 0.01, x, y);
   }
   // bottom edge front -> rear with arches cut around wheels
-  const bottom = 0.16;
+  const bottom = prof.bottom ?? 0.16;
   shape.lineTo(L * 0.98, bottom);
-  shape.lineTo(hb + archR, bottom);
-  shape.absarc(hb, wheelY, archR, 0, Math.PI, false);
-  shape.lineTo(-hb + archR, bottom);
-  shape.absarc(-hb, wheelY, archR, 0, Math.PI, false);
+  if (prof.arches !== false) {
+    shape.lineTo(hb + archR, bottom);
+    shape.absarc(hb, wheelY, archR, 0, Math.PI, false);
+    shape.lineTo(-hb + archR, bottom);
+    shape.absarc(-hb, wheelY, archR, 0, Math.PI, false);
+  }
   shape.lineTo(-L * 0.98, bottom);
   shape.lineTo(pts[0][0], pts[0][1]);
   return shape;
@@ -133,7 +156,7 @@ function buildCabinShape(spec, prof) {
 function useWheelParts(spec) {
   return useMemo(() => {
     const r = spec.wheelRadius;
-    const w = 0.28;
+    const w = spec.tyreWidth || 0.28;
     // tyre via lathe profile (rounded sidewall)
     const prof = [];
     const rimR = r * 0.68;
@@ -227,51 +250,91 @@ function useCarMaterials(color) {
 }
 
 // --------------------------------------------------------------- body
+// A tube between two points (roll cages, bull bars, suspension arms).
+function Tube({ a, b, r = 0.035, material, shadow = false }) {
+  const t = useMemo(() => {
+    const va = new THREE.Vector3(...a);
+    const d = new THREE.Vector3(...b).sub(va);
+    const len = d.length();
+    return { pos: va.add(d.clone().multiplyScalar(0.5)), quat: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()), len };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.join(), b.join()]);
+  return (
+    <mesh position={t.pos} quaternion={t.quat} material={material} castShadow={shadow}>
+      <cylinderGeometry args={[r, r, t.len, 8]} />
+    </mesh>
+  );
+}
+
 function ProceduralBody({ spec, mats }) {
   const prof = PROFILES[spec.style] || PROFILES.gt;
-  const { width, length } = spec.dims;
+  const { length } = spec.dims;
+  const bw = prof.bodyWidth || 1; // buggies: a narrow tub between exposed wheels
+  const width = spec.dims.width * bw;
   const L = length / 2;
+  const lift = (prof.bottom ?? 0.16) - 0.16; // extra ground clearance of the body
   const geos = useMemo(() => {
     const L = spec.dims.length / 2;
-    const body = sculpt(extrudeAcross(buildBodyShape(spec, prof), width, 0.12), { L, width, from: 0.45, to: 1.0, tumble: 0.12, plan: 0.16 });
-    const top = Math.max(...prof.cabin.map((p) => p[1]));
-    const cabin = sculpt(extrudeAcross(buildCabinShape(spec, prof), width * prof.cabinWidth, 0.16), { L, width, from: prof.cabin[0][1], to: top, tumble: 0.3, plan: 0.05 });
+    const body = sculpt(extrudeAcross(buildBodyShape(spec, prof), width, 0.12), { L, width, from: 0.45 + lift, to: 1.0 + lift, tumble: prof.cage ? 0.05 : 0.12, plan: 0.16 });
+    let cabin = null;
+    if (prof.cabin) {
+      const top = Math.max(...prof.cabin.map((p) => p[1]));
+      cabin = sculpt(extrudeAcross(buildCabinShape(spec, prof), width * prof.cabinWidth, 0.16), { L, width, from: prof.cabin[0][1], to: top, tumble: 0.3, plan: 0.05 });
+    }
     return { body, cabin };
-  }, [spec, prof, width]);
+  }, [spec, prof, width, lift]);
   useEffect(() => () => {
     geos.body.dispose();
-    geos.cabin.dispose();
+    geos.cabin?.dispose();
   }, [geos]);
   const B = 0.1; // bevel growth of the body outline
   const front = prof.body[prof.body.length - 2];
   const rear = prof.body[1];
   const yFront = GROUND + front[1] + 0.05;
   const yRear = GROUND + rear[1] - 0.08;
-  const roofTop = Math.max(...prof.cabin.map((p) => p[1]));
-  const roofZ = prof.cabin.reduce((a, p) => (p[1] > a[1] ? p : a), prof.cabin[0])[0] * L;
+  const cab = prof.cabin;
+  const roofTop = cab ? Math.max(...cab.map((p) => p[1])) : 0;
+  const roofZ = cab ? cab.reduce((a, p) => (p[1] > a[1] ? p : a), cab[0])[0] * L : 0;
+  const Y = (h) => GROUND + h; // height above the road -> body space
   return (
     <group>
       <mesh geometry={geos.body} material={mats.paint} castShadow receiveShadow />
-      <mesh geometry={geos.cabin} material={mats.glass} castShadow />
+      {cab && <mesh geometry={geos.cabin} material={mats.glass} castShadow />}
       {/* roof panel in body colour */}
-      <mesh position={[0, GROUND + roofTop + 0.012, roofZ - 0.05]} material={mats.paint} castShadow>
-        <boxGeometry args={[width * prof.cabinWidth * 0.86, 0.04, L * 0.32]} />
-      </mesh>
+      {cab && (
+        <mesh position={[0, GROUND + roofTop + 0.012, roofZ - 0.05]} material={mats.paint} castShadow>
+          <boxGeometry args={[width * prof.cabinWidth * 0.86, 0.04, L * 0.32]} />
+        </mesh>
+      )}
       {/* underbody / floor */}
-      <mesh position={[0, GROUND + 0.2, 0]} material={mats.black}>
+      <mesh position={[0, GROUND + 0.2 + lift, 0]} material={mats.black}>
         <boxGeometry args={[width * 0.9, 0.1, length * 0.92]} />
       </mesh>
-      {/* front splitter & rear diffuser */}
-      <mesh position={[0, GROUND + 0.17, L - 0.08]} material={mats.carbon} castShadow>
-        <boxGeometry args={[width * 0.94, 0.04, 0.32]} />
-      </mesh>
-      <mesh position={[0, GROUND + 0.24, -L + 0.12]} material={mats.carbon}>
-        <boxGeometry args={[width * 0.8, 0.16, 0.3]} />
-      </mesh>
+      {prof.rugged ? (
+        <>
+          {/* chunky bumpers instead of a splitter and diffuser */}
+          <mesh position={[0, GROUND + 0.3 + lift, L + 0.06]} material={mats.black} castShadow>
+            <boxGeometry args={[width * 0.98, 0.2, 0.18]} />
+          </mesh>
+          <mesh position={[0, GROUND + 0.3 + lift, -L - 0.04]} material={mats.black}>
+            <boxGeometry args={[width * 0.98, 0.18, 0.16]} />
+          </mesh>
+        </>
+      ) : (
+        <>
+          {/* front splitter & rear diffuser */}
+          <mesh position={[0, GROUND + 0.17, L - 0.08]} material={mats.carbon} castShadow>
+            <boxGeometry args={[width * 0.94, 0.04, 0.32]} />
+          </mesh>
+          <mesh position={[0, GROUND + 0.24, -L + 0.12]} material={mats.carbon}>
+            <boxGeometry args={[width * 0.8, 0.16, 0.3]} />
+          </mesh>
+        </>
+      )}
       {/* grille / intake */}
-      {spec.style !== 'ev' && (
-        <mesh position={[0, GROUND + 0.34, L + B + 0.002]} material={mats.black}>
-          <boxGeometry args={[width * 0.55, 0.16, 0.06]} />
+      {spec.style !== 'ev' && !prof.cage && (
+        <mesh position={[0, GROUND + 0.34 + lift * 1.6, L + B + 0.002]} material={mats.black}>
+          <boxGeometry args={[width * 0.55, prof.rugged ? 0.3 : 0.16, 0.06]} />
         </mesh>
       )}
       {/* headlights */}
@@ -282,7 +345,7 @@ function ProceduralBody({ spec, mats }) {
       ) : (
         [-1, 1].map((s) => (
           <mesh key={s} position={[s * width * 0.33, yFront - 0.04, L + B - 0.04]} rotation={[0.25, 0, 0]} material={mats.head}>
-            <boxGeometry args={[width * 0.24, 0.06, 0.12]} />
+            <boxGeometry args={[width * 0.24, prof.rugged ? 0.12 : 0.06, 0.12]} />
           </mesh>
         ))
       )}
@@ -302,35 +365,136 @@ function ProceduralBody({ spec, mats }) {
         <boxGeometry args={[0.24, 0.04, 0.03]} />
       </mesh>
       {/* mirrors */}
-      {[-1, 1].map((s) => (
-        <group key={s} position={[s * (width * 0.46), GROUND + prof.cabin[prof.cabin.length - 1][1] + 0.1, (prof.cabin[prof.cabin.length - 1][0] * L) - 0.15]}>
-          <mesh material={mats.paint} castShadow>
-            <boxGeometry args={[0.14, 0.1, 0.18]} />
-          </mesh>
-          <mesh position={[0, 0, -0.092]} material={mats.chrome}>
-            <boxGeometry args={[0.12, 0.08, 0.005]} />
-          </mesh>
-        </group>
-      ))}
+      {cab &&
+        [-1, 1].map((s) => (
+          <group key={s} position={[s * (width * 0.46), GROUND + cab[cab.length - 1][1] + 0.1, (cab[cab.length - 1][0] * L) - 0.15]}>
+            <mesh material={mats.paint} castShadow>
+              <boxGeometry args={[0.14, 0.1, 0.18]} />
+            </mesh>
+            <mesh position={[0, 0, -0.092]} material={mats.chrome}>
+              <boxGeometry args={[0.12, 0.08, 0.005]} />
+            </mesh>
+          </group>
+        ))}
       {/* side skirts */}
-      {[-1, 1].map((s) => (
-        <mesh key={s} position={[s * (width / 2 - 0.03), GROUND + 0.22, 0]} material={mats.carbon}>
-          <boxGeometry args={[0.06, 0.08, spec.wheelBase - spec.wheelRadius * 2.2]} />
-        </mesh>
-      ))}
+      {!prof.rugged &&
+        [-1, 1].map((s) => (
+          <mesh key={s} position={[s * (width / 2 - 0.03), GROUND + 0.22, 0]} material={mats.carbon}>
+            <boxGeometry args={[0.06, 0.08, spec.wheelBase - spec.wheelRadius * 2.2]} />
+          </mesh>
+        ))}
       {/* exhausts */}
       {!spec.electric &&
+        !prof.cage &&
         [-1, 1].map((s) => (
-          <mesh key={s} position={[s * width * 0.22, GROUND + 0.27, -L - B - 0.02]} rotation={[Math.PI / 2, 0, 0]} material={mats.chrome}>
+          <mesh key={s} position={[s * width * 0.22, GROUND + 0.27 + lift, -L - B - 0.02]} rotation={[Math.PI / 2, 0, 0]} material={mats.chrome}>
             <cylinderGeometry args={[0.055, 0.06, 0.18, 14, 1, true]} />
           </mesh>
         ))}
+      {prof.bed && <TruckParts spec={spec} prof={prof} mats={mats} width={width} L={L} Y={Y} />}
+      {prof.cage && <BuggyParts spec={spec} mats={mats} width={width} L={L} Y={Y} />}
       <Wing prof={prof} spec={spec} mats={mats} />
       {prof.fin && (
         <mesh position={[0, GROUND + 1.0, -L * 0.55]} material={mats.paint} castShadow>
           <boxGeometry args={[0.04, 0.32, L * 0.8]} />
         </mesh>
       )}
+    </group>
+  );
+}
+
+// Pickup extras: open load bed, roll bar with spotlights, bull bar.
+function TruckParts({ mats, width, L, Y }) {
+  const x = width * 0.4;
+  return (
+    <group>
+      {/* load bed: a dark well sunk into the rear deck */}
+      <mesh position={[0, Y(1.085), -L * 0.6]} material={mats.black}>
+        <boxGeometry args={[width * 0.8, 0.03, L * 0.66]} />
+      </mesh>
+      {/* roll bar behind the cab */}
+      <Tube a={[x, Y(1.08), -L * 0.28]} b={[x, Y(1.74), -L * 0.24]} r={0.045} material={mats.carbon} shadow />
+      <Tube a={[-x, Y(1.08), -L * 0.28]} b={[-x, Y(1.74), -L * 0.24]} r={0.045} material={mats.carbon} shadow />
+      <Tube a={[x, Y(1.74), -L * 0.24]} b={[-x, Y(1.74), -L * 0.24]} r={0.045} material={mats.carbon} shadow />
+      {[-0.6, -0.2, 0.2, 0.6].map((k) => (
+        <mesh key={k} position={[k * x, Y(1.83), -L * 0.24 + 0.03]} material={mats.head}>
+          <boxGeometry args={[0.16, 0.11, 0.07]} />
+        </mesh>
+      ))}
+      {/* bull bar */}
+      <Tube a={[x, Y(0.62), L + 0.2]} b={[-x, Y(0.62), L + 0.2]} r={0.04} material={mats.chrome} />
+      <Tube a={[x, Y(0.95), L + 0.2]} b={[-x, Y(0.95), L + 0.2]} r={0.04} material={mats.chrome} />
+      {[-1, 1].map((s) => (
+        <Tube key={s} a={[s * x * 0.55, Y(0.5), L + 0.2]} b={[s * x * 0.55, Y(1.02), L + 0.2]} r={0.04} material={mats.chrome} />
+      ))}
+    </group>
+  );
+}
+
+// Buggy extras: roll cage, seats, rear engine, nerf bars, suspension arms.
+function BuggyParts({ spec, mats, width, L, Y }) {
+  const cx = width / 2 - 0.05; // cage half-width
+  const hb = spec.wheelBase / 2;
+  const ht = spec.track / 2;
+  const A = [0.3 * L, 0.78]; // [z, height]: base of the windscreen hoop
+  const Bp = [0.08 * L, 1.44]; // roof front
+  const C = [-0.44 * L, 1.44]; // roof rear
+  const D = [-0.62 * L, 1.0]; // rear deck
+  const E = [-0.96 * L, 0.92]; // tail
+  const pt = (s, p) => [s * cx, Y(p[1]), p[0]];
+  return (
+    <group>
+      {[-1, 1].map((s) => (
+        <group key={s}>
+          <Tube a={pt(s, A)} b={pt(s, Bp)} r={0.04} material={mats.carbon} shadow />
+          <Tube a={pt(s, Bp)} b={pt(s, C)} r={0.04} material={mats.carbon} shadow />
+          <Tube a={pt(s, C)} b={pt(s, D)} r={0.04} material={mats.carbon} shadow />
+          <Tube a={pt(s, C)} b={pt(s, E)} r={0.035} material={mats.carbon} />
+          {/* nerf bar between the wheels */}
+          <Tube a={[s * (ht - 0.16), Y(0.46), hb - 0.55]} b={[s * (ht - 0.16), Y(0.46), -hb + 0.55]} r={0.04} material={mats.chrome} />
+          <Tube a={[s * (ht - 0.16), Y(0.46), hb - 0.55]} b={[s * cx, Y(0.5), hb - 0.75]} r={0.035} material={mats.chrome} />
+          <Tube a={[s * (ht - 0.16), Y(0.46), -hb + 0.55]} b={[s * cx, Y(0.5), -hb + 0.75]} r={0.035} material={mats.chrome} />
+          {/* suspension arms out to the wheels */}
+          {[hb, -hb].map((z) => (
+            <group key={z}>
+              <Tube a={[s * cx * 0.9, Y(0.52), z + 0.18]} b={[s * (ht - 0.12), Y(0.4), z]} r={0.028} material={mats.black} />
+              <Tube a={[s * cx * 0.9, Y(0.52), z - 0.18]} b={[s * (ht - 0.12), Y(0.4), z]} r={0.028} material={mats.black} />
+              <Tube a={[s * cx * 0.85, Y(0.86), z]} b={[s * (ht - 0.14), Y(0.5), z]} r={0.04} material={mats.caliper} />
+            </group>
+          ))}
+          {/* seat */}
+          <mesh position={[s * 0.27, Y(0.98), -0.3 * L]} rotation={[-0.2, 0, 0]} material={mats.black}>
+            <boxGeometry args={[0.38, 0.62, 0.1]} />
+          </mesh>
+          {/* round headlight on the nose */}
+          <mesh position={[s * 0.3, Y(0.72), L * 0.93]} rotation={[Math.PI / 2, 0, 0]} material={mats.head}>
+            <cylinderGeometry args={[0.1, 0.1, 0.08, 14]} />
+          </mesh>
+          {/* exhaust stack */}
+          <mesh position={[s * 0.22, Y(1.24), -0.82 * L]} material={mats.chrome}>
+            <cylinderGeometry args={[0.045, 0.05, 0.42, 10]} />
+          </mesh>
+        </group>
+      ))}
+      {/* cross bars */}
+      <Tube a={pt(1, A)} b={pt(-1, A)} r={0.035} material={mats.carbon} />
+      <Tube a={pt(1, Bp)} b={pt(-1, Bp)} r={0.04} material={mats.carbon} />
+      <Tube a={pt(1, C)} b={pt(-1, C)} r={0.04} material={mats.carbon} />
+      {/* roof panel and a row of spotlights */}
+      <mesh position={[0, Y(1.47), (Bp[0] + C[0]) / 2]} material={mats.paint} castShadow>
+        <boxGeometry args={[cx * 2 + 0.06, 0.035, Bp[0] - C[0]]} />
+      </mesh>
+      {[-0.66, -0.22, 0.22, 0.66].map((k) => (
+        <mesh key={k} position={[k * cx, Y(1.56), Bp[0] + 0.02]} material={mats.head}>
+          <boxGeometry args={[0.15, 0.11, 0.07]} />
+        </mesh>
+      ))}
+      {/* rear engine */}
+      <mesh position={[0, Y(1.1), -0.78 * L]} material={mats.carbon} castShadow>
+        <boxGeometry args={[cx * 1.5, 0.22, 0.52]} />
+      </mesh>
+      {/* front bumper bar */}
+      <Tube a={[cx, Y(0.56), L + 0.16]} b={[-cx, Y(0.56), L + 0.16]} r={0.04} material={mats.chrome} />
     </group>
   );
 }
@@ -389,6 +553,33 @@ function GLBBody({ url, spec }) {
   return <primitive object={scene} />;
 }
 
+// Shield bubble (item): rim-lit shell, one material shared by every car.
+const shieldMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 } },
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  vertexShader: /* glsl */ `
+    varying vec3 vN; varying vec3 vV; varying vec3 vP;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vN = normalize(normalMatrix * normal);
+      vV = normalize(-mv.xyz);
+      vP = position;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform float uTime;
+    varying vec3 vN; varying vec3 vV; varying vec3 vP;
+    void main() {
+      float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.0);
+      float band = 0.5 + 0.5 * sin(vP.y * 9.0 - uTime * 5.0);
+      vec3 col = vec3(0.13, 0.83, 0.93) * (0.25 + rim * 1.7 + band * 0.12);
+      gl_FragColor = vec4(col, 0.1 + rim * 0.8);
+    }`,
+});
+const shieldGeo = new THREE.SphereGeometry(1, 28, 18);
+
 const glbAvailability = new Map();
 function useGlbUrl(id) {
   const url = `/models/cars/${id}.glb`;
@@ -415,6 +606,8 @@ export function CarModel({ spec, color, render, name, showName, headlights = fal
   const wheels = useRef([]);
   const flames = useRef();
   const lights = useRef();
+  const shield = useRef();
+  const tagRef = useRef();
   const glb = useGlbUrl(spec.id);
   const hb = spec.wheelBase / 2;
   const ht = spec.track / 2;
@@ -458,6 +651,15 @@ export function CarModel({ spec, color, render, name, showName, headlights = fal
       }
     }
     if (lights.current) lights.current.visible = headlights;
+    if (tagRef.current) tagRef.current.visible = !r.hideTag; // menu photos are taken without name tags
+    if (shield.current) {
+      shield.current.visible = !!r.shield;
+      if (r.shield) {
+        shieldMat.uniforms.uTime.value = state.clock.elapsedTime;
+        const k = 1 + Math.sin(state.clock.elapsedTime * 6) * 0.025;
+        shield.current.scale.set(spec.dims.width * 0.82 * k, 1.15 * k, spec.dims.length * 0.62 * k);
+      }
+    }
   });
 
   const L = spec.dims.length / 2;
@@ -481,10 +683,11 @@ export function CarModel({ spec, color, render, name, showName, headlights = fal
           </group>
         </group>
       ))}
+      <mesh ref={shield} geometry={shieldGeo} material={shieldMat} position={[0, -0.05, 0]} visible={false} renderOrder={4} />
       {!spec.electric && (
         <group ref={flames} visible={false}>
           {[-1, 1].map((s) => (
-            <group key={s} position={[s * spec.dims.width * 0.22, GROUND + 0.27, -L - 0.38]} rotation={[-Math.PI / 2, 0, 0]}>
+            <group key={s} position={[s * spec.dims.width * 0.22 * (PROFILES[spec.style]?.bodyWidth || 1), GROUND + 0.27 + ((PROFILES[spec.style]?.bottom ?? 0.16) - 0.16), -L - 0.38]} rotation={[-Math.PI / 2, 0, 0]}>
               <mesh material={mats.flame}>
                 <coneGeometry args={[0.09, 0.6, 12, 1, true]} />
               </mesh>
@@ -519,7 +722,7 @@ export function CarModel({ spec, color, render, name, showName, headlights = fal
         </group>
       )}
       {tag && (
-        <sprite position={[0, 1.55, 0]} scale={[2.6, 0.65, 1]}>
+        <sprite ref={tagRef} position={[0, spec.dims.height > 1.4 ? 1.9 : 1.55, 0]} scale={[2.6, 0.65, 1]}>
           <spriteMaterial map={tag} depthTest={false} transparent sizeAttenuation />
         </sprite>
       )}

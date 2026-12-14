@@ -2,6 +2,7 @@
 // players, and a fixed-timestep accumulator.
 import { GROUPS } from './groups.js';
 import { yawQuat } from './Vehicle.js';
+import { rampProfile } from '../../../shared/trackMath.js';
 
 export const FIXED_DT = 1 / 60;
 
@@ -49,6 +50,35 @@ export class PhysicsWorld {
             .setRestitution(0.2)
             .setCollisionGroups(GROUPS.barrier),
           barriers,
+        );
+      }
+    }
+    // Jump ramps: boxes following the shared ramp profile, barrier to barrier.
+    // In the ground group so wheels (suspension rays) roll up them.
+    for (const j of t.jumps || []) {
+      const pts = rampProfile(j);
+      const thick = 0.3;
+      const ramp = w.createRigidBody(R.RigidBodyDesc.fixed());
+      const cy = Math.cos(j.yaw / 2);
+      const sy = Math.sin(j.yaw / 2);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [d0, y0] = pts[i];
+        const [d1, y1] = pts[i + 1];
+        const len = Math.hypot(d1 - d0, y1 - y0);
+        const ang = Math.atan2(y1 - y0, d1 - d0);
+        // box centre: half a thickness below the surface, along its normal
+        const dm = (d0 + d1) / 2 + Math.sin(ang) * thick;
+        const ym = (y0 + y1) / 2 - Math.cos(ang) * thick;
+        // yaw to the track heading, then pitch nose-up (rotation about local +X by -ang)
+        const cx = Math.cos(-ang / 2);
+        const sx = Math.sin(-ang / 2);
+        w.createCollider(
+          R.ColliderDesc.cuboid(off + 0.4, thick, len / 2 + 0.03)
+            .setTranslation(j.x + j.tx * dm, ym, j.z + j.tz * dm)
+            .setRotation({ x: cy * sx, y: sy * cx, z: -sy * sx, w: cy * cx })
+            .setFriction(0.9)
+            .setCollisionGroups(GROUPS.ground),
+          ramp,
         );
       }
     }

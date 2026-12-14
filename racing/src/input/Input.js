@@ -6,6 +6,7 @@ const KEYS = {
   right: ['KeyD', 'ArrowRight'],
   handbrake: ['Space'],
   nitro: ['ShiftLeft', 'ShiftRight', 'KeyN'],
+  item: ['KeyF', 'KeyX'],
 };
 
 class InputManager {
@@ -15,6 +16,13 @@ class InputManager {
     this.listeners = new Map(); // code -> Set(fn) for one-shot actions
     this.attached = false;
     this.enabled = true;
+    // on-screen controls (phones/tablets), written by ui/TouchControls.jsx
+    this.touch = { enabled: false, autoGas: false, steering: false, steer: 0, gas: false, brake: false, handbrake: false, nitro: false, item: false };
+  }
+
+  // Trigger a one-shot key action from code (touch buttons for pause, camera, reset).
+  fire(code) {
+    this.listeners.get(code)?.forEach((fn) => fn({ code }));
   }
 
   attach() {
@@ -54,11 +62,12 @@ class InputManager {
 
   // Returns the driving input for this frame.
   read(dt) {
-    if (!this.enabled) return { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false };
+    if (!this.enabled) return { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false, item: false };
     let throttle = this.isDown('throttle') ? 1 : 0;
     let brake = this.isDown('brake') ? 1 : 0;
     let handbrake = this.isDown('handbrake');
     let nitro = this.isDown('nitro');
+    let item = this.isDown('item');
     const target = (this.isDown('left') ? 1 : 0) - (this.isDown('right') ? 1 : 0);
     // keyboard steering ramps for smoothness
     const rate = target === 0 ? 7 : Math.sign(target) !== Math.sign(this.steer) ? 9 : 4.5;
@@ -78,9 +87,20 @@ class InputManager {
       if (lt > 0.05) brake = Math.max(brake, lt);
       if (gp.buttons[0]?.pressed || gp.buttons[1]?.pressed) handbrake = true;
       if (gp.buttons[2]?.pressed || gp.buttons[5]?.pressed) nitro = true;
+      if (gp.buttons[3]?.pressed || gp.buttons[4]?.pressed) item = true; // Y / LB
       break;
     }
-    return { throttle, brake, steer, handbrake, nitro };
+    // On-screen controls. Auto-accelerate: the car drives unless you brake.
+    const t = this.touch;
+    if (t.enabled) {
+      if (t.steering) steer = t.steer;
+      if (t.brake) brake = 1;
+      if (t.gas || (t.autoGas && !t.brake)) throttle = 1;
+      if (t.handbrake) handbrake = true;
+      if (t.nitro) nitro = true;
+      if (t.item) item = true;
+    }
+    return { throttle, brake, steer, handbrake, nitro, item };
   }
 }
 

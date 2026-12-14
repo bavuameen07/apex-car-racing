@@ -18,6 +18,8 @@ export default function SinglePlayerRace() {
     laps: st.laps || s.laps,
     aiCount: st.aiCount ?? s.aiCount,
     weather: st.weather || s.weather,
+    items: st.items ?? s.items,
+    handling: st.handling || s.handling,
     carId: s.carId,
     playerName: s.playerName,
   };

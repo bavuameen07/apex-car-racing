@@ -47,7 +47,8 @@ export class AIDriver {
       const c = Math.abs(sampleAt(t, nn.s + d).curv);
       if (c > maxCurv) maxCurv = c;
     }
-    const mu = 0.56 * v.spec.grip * this.skill;
+    // usable cornering grip: tyres x driver skill x surface (x arcade handling)
+    const mu = 0.56 * v.spec.grip * this.skill * (v.arcade ? 1.16 : 1) * Math.min(1, v.surfaceGrip + 0.06);
     const vCorner = maxCurv > 1e-4 ? Math.sqrt((mu * 9.81) / maxCurv) : 999;
     const target = Math.min(v.spec.topSpeed, vCorner);
     let throttle = 0;

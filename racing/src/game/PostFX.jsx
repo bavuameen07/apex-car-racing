@@ -1,6 +1,6 @@
 // Post-processing stack, scaled by quality: SMAA, ambient occlusion (N8AO),
 // bloom, a speed-driven radial motion blur, vignette and ACES tone mapping.
-import { forwardRef, useMemo } from 'react';
+import { forwardRef, memo, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { EffectComposer, Bloom, Vignette, SMAA, N8AO, ToneMapping } from '@react-three/postprocessing';
 import { Effect, ToneMappingMode, BlendFunction } from 'postprocessing';
@@ -40,7 +40,14 @@ const SpeedBlur = forwardRef(function SpeedBlur({ session }, ref) {
   return <primitive ref={ref} object={effect} dispose={null} />;
 });
 
-export function PostFX({ quality, night, session }) {
+// Memoised on the flags that change which effects exist. A re-render rebuilds
+// the whole effect chain (and recompiles its shader, ~0.3 s on Windows), so a
+// quality step that only changes the resolution must not cause one.
+export const PostFX = memo(PostFXInner, (a, b) =>
+  a.night === b.night && a.session === b.session &&
+  a.quality.post === b.quality.post && a.quality.ao === b.quality.ao && a.quality.blur === b.quality.blur && a.quality.antialias === b.quality.antialias);
+
+function PostFXInner({ quality, night, session }) {
   if (!quality.post) return null;
   return (
     <EffectComposer multisampling={0} enableNormalPass={false}>

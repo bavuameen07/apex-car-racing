@@ -5,6 +5,8 @@ const { createServer } = await import("../server/index.js");
 import { buildTrack, gridSlot, sampleAt } from '../shared/trackMath.js';
 import { getTrackDef } from '../shared/tracks.js';
 import { ST } from '../shared/protocol.js';
+import { ITEM_CFG } from '../shared/items.js';
+const ITEM_IMMUNE = ITEM_CFG.immuneMs;
 
 let failures = 0;
 const check = (cond, msg) => {
@@ -166,6 +168,155 @@ try {
   check(true, 'host leaves -> Bob becomes host');
   await emit(B3, 'room:leave', {});
   check(!rooms.getRoom(code), 'empty room removed');
+
+  console.log('== Items (server authoritative)');
+  {
+    const E = await connect();
+    const F = await connect();
+    const cr = await emit(E, 'room:create', { name: 'Eve', car: 'vortex', settings: { track: 'metro', laps: 3, maxPlayers: 2 } });
+    const code2 = cr.room.code;
+    const eve = cr.playerId;
+    check(cr.room.settings.items === true && cr.room.settings.handling === 'arcade', 'rooms default to items on and arcade handling');
+    const jf = await emit(F, 'room:join', { code: code2, name: 'Finn', car: 'titan' });
+    const finn = jf.playerId;
+    await emit(F, 'player:update', { ready: true });
+    const cd = waitFor(E, 'race:countdown');
+    await emit(E, 'race:start', {});
+    const { startAt } = await cd;
+    const world = rooms.getRoom(code2).race.items;
+    const evE = [];
+    const evF = [];
+    const snaps = [];
+    E.on('item:ev', (l) => evE.push(...l));
+    F.on('item:ev', (l) => evF.push(...l));
+    E.on('snap', (sn) => sn.rk && snaps.push(sn.rk));
+    const t2 = buildTrack(getTrackDef('metro'));
+    // each car: arc position s and lateral offset; drive() sends 20 Hz states like a client
+    const cars = { E: { sock: E, s: t2.length - 14, lat: 0, v: 0 }, F: { sock: F, s: t2.length - 17, lat: 0, v: 0 } };
+    let seq2 = 0;
+    let last2 = Date.now();
+    const drive = async (ms, until = () => false) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !until()) {
+        await sleep(50);
+        const dt = (Date.now() - last2) / 1000;
+        last2 = Date.now();
+        seq2++;
+        for (const c of Object.values(cars)) {
+          c.s += c.v * dt;
+          const p = sampleAt(t2, c.s);
+          c.sock.emit('st', stateArr(seq2, p.x + p.rx * c.lat, p.z + p.rz * c.lat, p.yaw, c.v));
+        }
+      }
+    };
+    await drive(Math.max(0, startAt - Date.now()) + 150);
+    last2 = Date.now();
+    check(!!world && world.boxes.length >= 16, `the race has ${world?.boxes.length} item boxes`);
+    r = await emit(E, 'item:use', {});
+    check(!r.ok, `using an item you do not hold is refused (${r.error})`);
+
+    // both drive through the first row of boxes, on different sides of the road
+    const row = world.boxes.filter((b) => b.row === 0);
+    cars.E.lat = row[0].lat; cars.F.lat = row[row.length - 1].lat;
+    cars.E.v = 60; cars.F.v = 60;
+    const rowS = row[0].s + t2.length; // s counts on from the grid (just before the line)
+    await drive(9000, () => cars.E.s > rowS + 15 && cars.F.s > rowS + 15);
+    await sleep(150);
+    const gotE = evE.find((e) => e.type === 'got' && e.id === eve);
+    const gotF = evE.find((e) => e.type === 'got' && e.id === finn);
+    check(!!gotE && !!gotF, `both cars collected from the first row (Eve: ${gotE?.item}, Finn: ${gotF?.item})`);
+    check(evE.filter((e) => e.type === 'box').length === 2 && JSON.stringify(evE) === JSON.stringify(evF), 'both clients were told the same thing: 2 boxes taken, who got what');
+    check(world.players.get(eve).item === gotE?.item, 'the server, not the client, holds the inventory');
+
+    // Rocket: Eve (behind) fires at Finn (ahead). Items are forced so the test is deterministic.
+    cars.F.s = cars.E.s + 90; cars.E.lat = 0; cars.F.lat = 3; cars.E.v = 50; cars.F.v = 50;
+    world.players.get(finn).x = null; // Finn is repositioned by the test, not driving there
+    await drive(300);
+    world.players.get(eve).item = 'rocket'; world.players.get(eve).readyAt = 0;
+    world.players.get(finn).item = null;
+    evE.length = 0; evF.length = 0;
+    r = await emit(E, 'item:use', {});
+    check(r.ok, 'rocket fired through the server');
+    await drive(6000, () => evF.some((e) => e.type === 'hit'));
+    const hit = evF.find((e) => e.type === 'hit');
+    check(hit?.id === finn && hit.by === eve && hit.kind === 'rocket' && hit.blocked === false, 'the car ahead is told it was hit by the rocket');
+    check(evE.some((e) => e.type === 'rocket+') && evE.some((e) => e.type === 'rocket-' && e.hit) && snaps.length > 0, `rocket launch, flight (${snaps.length} snapshots carried its position) and impact reached the other client`);
+
+    // Oil: Finn drops a slick, Eve drives over it.
+    await drive(ITEM_IMMUNE + 200);
+    world.players.get(finn).item = 'oil'; world.players.get(finn).readyAt = 0;
+    cars.E.lat = 3; evE.length = 0; evF.length = 0;
+    r = await emit(F, 'item:use', {});
+    const slick = evE.find((e) => e.type === 'hazard+')?.h;
+    check(r.ok && !!slick && slick.owner === finn, 'oil slick placed by the server behind the car');
+    await drive(6000, () => evE.some((e) => e.type === 'hit'));
+    const hit2 = evE.find((e) => e.type === 'hit');
+    check(hit2?.id === eve && hit2.kind === 'oil' && evE.some((e) => e.type === 'hazard-' && e.id === slick?.id), 'the following car hits the slick: spin-out announced, slick removed');
+
+    // Shield blocks a rocket.
+    await drive(ITEM_IMMUNE + 200);
+    cars.F.s = cars.E.s + 80; cars.F.lat = 0; cars.E.lat = 0;
+    world.players.get(finn).x = null;
+    await drive(300);
+    world.players.get(finn).item = 'shield'; world.players.get(finn).readyAt = 0;
+    world.players.get(eve).item = 'rocket'; world.players.get(eve).readyAt = 0;
+    evE.length = 0; evF.length = 0;
+    await emit(F, 'item:use', {});
+    await emit(E, 'item:use', {});
+    await drive(6000, () => evF.some((e) => e.type === 'hit'));
+    check(evF.find((e) => e.type === 'hit')?.blocked === true, 'a raised shield blocks the rocket');
+
+    // Sticky slime: Finn drops it, Eve drives into it.
+    await drive(ITEM_IMMUNE + 200);
+    cars.F.s = cars.E.s + 40; cars.F.lat = -3; cars.E.lat = -3; cars.E.v = 50; cars.F.v = 50;
+    world.players.get(finn).x = null;
+    await drive(300);
+    world.players.get(finn).item = 'slime'; world.players.get(finn).readyAt = 0; world.players.get(finn).shieldUntil = 0;
+    evE.length = 0; evF.length = 0;
+    await emit(F, 'item:use', {});
+    const goo = evE.find((e) => e.type === 'hazard+')?.h;
+    await drive(5000, () => evE.some((e) => e.type === 'hit'));
+    const slimed = evE.find((e) => e.type === 'hit');
+    check(goo?.kind === 'slime' && slimed?.id === eve && slimed.kind === 'slime' && !slimed.blocked, 'slime: the trap is placed by the server and the car that drives into it is told it is stuck');
+
+    // Cannonball: Eve fires it up the road at Finn.
+    await drive(ITEM_IMMUNE + 200);
+    cars.F.s = cars.E.s + 70; cars.F.lat = 0; cars.E.lat = 0;
+    world.players.get(finn).x = null;
+    await drive(300);
+    world.players.get(eve).item = 'ball'; world.players.get(eve).readyAt = 0;
+    evE.length = 0; evF.length = 0; snaps.length = 0;
+    await emit(E, 'item:use', {});
+    await drive(6000, () => evF.some((e) => e.type === 'hit'));
+    const shot = evF.find((e) => e.type === 'rocket+')?.r;
+    const struck = evF.find((e) => e.type === 'hit');
+    check(shot?.kind === 'ball' && shot.vs > 50 && struck?.id === finn && struck.kind === 'ball' && snaps.some((rk) => rk[0].length === 4), 'cannonball: launched, tracked in snapshots and it hits the car ahead');
+
+    // Re-joining mid-race restores the item state.
+    const tokenF = jf.token;
+    F.disconnect();
+    await sleep(200);
+    check(world.players.get(finn).active === false, 'a disconnected car is left alone by items');
+    const F2 = await connect();
+    const sync = waitFor(F2, 'item:sync');
+    r = await emit(F2, 'room:join', { code: code2, token: tokenF, name: 'Finn', car: 'titan' });
+    const snapSync = await sync;
+    check(r.ok && r.rejoined && snapSync.boxes.length === world.boxes.length && world.players.get(finn).active === true, 'after reconnecting the client receives the current boxes, slicks and inventories');
+    await emit(E, 'room:leave', {});
+    await emit(F2, 'room:leave', {});
+    E.disconnect(); F2.disconnect();
+
+    // Items switched off by the host.
+    const G = await connect();
+    const cg = await emit(G, 'room:create', { name: 'Gus', car: 'nova', settings: { track: 'canyon', laps: 1, items: false, handling: 'sim' } });
+    check(cg.room.settings.items === false && cg.room.settings.handling === 'sim' && cg.room.settings.track === 'canyon', 'host can switch items off, pick simulation handling and the new tracks');
+    await emit(G, 'race:start', {});
+    check(rooms.getRoom(cg.room.code).race.items === null, 'no item world is created when items are off');
+    r = await emit(G, 'item:use', {});
+    check(!r.ok, `item use refused in a race without items (${r.error})`);
+    await emit(G, 'room:leave', {});
+    G.disconnect();
+  }
 
   // rate limiting
   const D = await connect();

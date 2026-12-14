@@ -2,8 +2,9 @@
 // shared track spline (so visuals match physics colliders exactly).
 import { useMemo, useEffect } from 'react';
 import * as THREE from 'three';
-import { roadTextures, curbTexture, barrierTexture, checkerTexture, groundTexture } from './textures.js';
+import { roadTextures, curbTexture, barrierTexture, checkerTexture, groundTexture, looseRoadTexture, rampTexture } from './textures.js';
 import { barrierOffset } from '../physics/PhysicsWorld.js';
+import { rampProfile } from '../../../shared/trackMath.js';
 
 function ribbon(track, offA, offB, y, vScale, filter) {
   // quad strip between lateral offsets offA..offB (metres, + = right)
@@ -34,7 +35,7 @@ function ribbon(track, offA, offB, y, vScale, filter) {
       if ((!on || k === n) && runStart >= 0) {
         const base = vi;
         for (let j = runStart; j <= k; j++) {
-          pushVerts(j, false);
+          pushVerts(j, j === n); // the lap's last sample closes onto the first: keep the texture running
           vi += 2;
         }
         for (let j = 0; j < k - runStart; j++) {
@@ -98,25 +99,35 @@ export function TrackMesh({ track, theme, wet, quality }) {
   const geo = useMemo(() => {
     const w = track.width;
     const texLen = track.length / Math.round(track.length / 14);
+    // painted curbs only make sense on tarmac corners
     const curbFilter = (k) => {
       const c = Math.abs(track.samples[k].curv);
-      return c > 0.0045;
+      return c > 0.0045 && track.samples[k].surf === 'tarmac';
     };
     const off = barrierOffset(track);
+    // one road ribbon per surface (tarmac, dirt, sand, mud)
+    const surfaces = [...new Set(track.samples.map((sm) => sm.surf))];
+    const roads = {};
+    for (const id of surfaces) roads[id] = ribbon(track, -w / 2, w / 2, 0.02, texLen, surfaces.length > 1 ? (k) => track.samples[k].surf === id : undefined);
+    const tall = { steel: [0.85, 0.25], wood: [1.0, 0.22], rock: [1.1, 1.0] }[theme.barrier] || [1.15, 0.7];
     return {
-      road: ribbon(track, -w / 2, w / 2, 0.02, texLen),
+      roads,
       shoulderL: ribbon(track, -off, -w / 2, 0.012, 6),
       shoulderR: ribbon(track, w / 2, off, 0.012, 6),
       curbL: ribbon(track, -w / 2 - 1.3, -w / 2 + 0.15, 0.035, 4, curbFilter),
       curbR: ribbon(track, w / 2 - 0.15, w / 2 + 1.3, 0.035, 4, curbFilter),
-      wallL: wallGeometry(track, -off, theme.barrier === 'steel' ? 0.85 : 1.15, theme.barrier === 'steel' ? 0.25 : 0.7),
-      wallR: wallGeometry(track, off, theme.barrier === 'steel' ? 0.85 : 1.15, theme.barrier === 'steel' ? 0.25 : 0.7),
+      wallL: wallGeometry(track, -off, tall[0], tall[1]),
+      wallR: wallGeometry(track, off, tall[0], tall[1]),
       neonL: theme.barrier === 'neon' ? wallGeometry(track, -off, 1.25, 0.72) : null,
       neonR: theme.barrier === 'neon' ? wallGeometry(track, off, 1.25, 0.72) : null,
     };
   }, [track, theme]);
 
-  useEffect(() => () => Object.values(geo).forEach((g) => g?.dispose()), [geo]);
+  useEffect(() => () => {
+    const { roads, ...rest } = geo;
+    Object.values(roads).forEach((g) => g.dispose());
+    Object.values(rest).forEach((g) => g?.dispose());
+  }, [geo]);
 
   const mats = useMemo(() => {
     const rt = roadTextures(theme.lanes, wet);
@@ -132,12 +143,13 @@ export function TrackMesh({ track, theme, wet, quality }) {
       polygonOffsetFactor: -2,
     });
     const curb = new THREE.MeshStandardMaterial({ map: curbTexture(), roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 });
-    const gtex = groundTexture(theme.barrier === 'neon' ? 'urban' : theme.ground === 'sand' ? 'sand' : 'urban').clone();
+    const natural = theme.ground === 'sand' || theme.ground === 'dirt'; // beach / canyon: the run-off is just land
+    const gtex = groundTexture(natural ? theme.ground : 'urban').clone();
     gtex.repeat.set(1, 1);
     gtex.needsUpdate = true;
     const shoulder = new THREE.MeshStandardMaterial({
       map: gtex,
-      color: theme.time === 'night' ? '#555' : '#9a9890',
+      color: theme.shoulder || (theme.time === 'night' ? '#555' : '#9a9890'),
       roughness: 0.95,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -150,17 +162,43 @@ export function TrackMesh({ track, theme, wet, quality }) {
       metalness: theme.barrier === 'steel' ? 0.85 : 0,
       side: THREE.DoubleSide,
     });
+    // loose surfaces: no painted lines, wheel ruts instead
+    const loose = {};
+    for (const id of ['dirt', 'sand', 'mud']) {
+      if (!track.samples.some((sm) => sm.surf === id)) continue;
+      const lt = looseRoadTexture(id);
+      loose[id] = new THREE.MeshStandardMaterial({
+        map: lt.map,
+        bumpMap: lt.bump,
+        bumpScale: 1.4,
+        roughness: id === 'mud' ? (wet ? 0.3 : 0.5) : wet ? 0.7 : 1,
+        metalness: id === 'mud' ? 0.1 : 0,
+        envMapIntensity: id === 'mud' ? 0.9 : 0.3,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+    }
+    const ramp = new THREE.MeshStandardMaterial({ map: rampTexture(), roughness: 0.75, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
     const neon = new THREE.MeshBasicMaterial({ color: new THREE.Color('#00e5ff').multiplyScalar(2.2), toneMapped: false });
     const neon2 = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff2bd6').multiplyScalar(2.2), toneMapped: false });
-    return { road, curb, shoulder, wall, neon, neon2 };
-  }, [theme, wet]);
+    return { road, curb, shoulder, wall, neon, neon2, loose, ramp };
+  }, [theme, wet, track]);
 
-  useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats]);
+  useEffect(() => () => {
+    const { loose, ...rest } = mats;
+    Object.values(loose).forEach((m) => m.dispose());
+    Object.values(rest).forEach((m) => m.dispose());
+  }, [mats]);
   const shadows = quality.shadows > 0;
 
   return (
     <group>
-      <mesh geometry={geo.road} material={mats.road} receiveShadow={shadows} />
+      {Object.entries(geo.roads).map(([id, g]) => (
+        <mesh key={id} geometry={g} material={mats.loose[id] || mats.road} receiveShadow={shadows} />
+      ))}
+      {(track.jumps || []).map((j) => (
+        <Ramp key={j.index} track={track} jump={j} material={mats.ramp} shadows={shadows} />
+      ))}
       <mesh geometry={geo.shoulderL} material={mats.shoulder} receiveShadow={shadows} />
       <mesh geometry={geo.shoulderR} material={mats.shoulder} receiveShadow={shadows} />
       <mesh geometry={geo.curbL} material={mats.curb} receiveShadow={shadows} />
@@ -172,6 +210,46 @@ export function TrackMesh({ track, theme, wet, quality }) {
       <StartLine track={track} theme={theme} />
     </group>
   );
+}
+
+// Jump ramp deck: follows the same profile as the physics colliders.
+function Ramp({ track, jump, material, shadows }) {
+  const geo = useMemo(() => {
+    const half = barrierOffset(track) - 0.4;
+    const pts = rampProfile(jump, 10);
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const put = (d, y, side, u, v) => {
+      pos.push(jump.x + jump.tx * d + jump.rx * half * side, y + 0.035, jump.z + jump.tz * d + jump.rz * half * side);
+      uv.push(u, v);
+    };
+    // deck
+    pts.forEach(([d, y], i) => {
+      put(d, y, -1, 0, (i / (pts.length - 1)) * 2);
+      put(d, y, 1, 3, (i / (pts.length - 1)) * 2);
+    });
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = i * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    // the drop at the far end
+    const base = pos.length / 3;
+    const [dEnd, yEnd] = pts[pts.length - 1];
+    put(dEnd, yEnd, -1, 0, 0);
+    put(dEnd, yEnd, 1, 3, 0);
+    put(dEnd, -0.035, -1, 0, 0.4);
+    put(dEnd, -0.035, 1, 3, 0.4);
+    idx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }, [track, jump]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return <mesh geometry={geo} material={material} receiveShadow={shadows} castShadow={shadows} />;
 }
 
 function NeonStrip({ track, side, material }) {

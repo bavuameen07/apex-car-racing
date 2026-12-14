@@ -85,7 +85,8 @@ export function CameraRig({ session }) {
       }
       const turnRate = 1 - Math.exp(-dt * (3.2 + speed * 0.04));
       s.dir.lerp(want, turnRate).normalize();
-      const dist = P.dist + Math.min(1.8, speed * 0.022) + (r.nitro ? 0.5 : 0);
+      // pulls back a little with speed (on purpose); the spring below no longer adds lag on top
+      const dist = P.dist + Math.min(2.4, speed * 0.04) + (r.nitro ? 0.7 : 0);
       const height = P.height + Math.min(0.5, speed * 0.004);
       const desired = tmp.look.copy(r.pos).addScaledVector(s.dir, -dist);
       desired.y = r.pos.y + height;
@@ -101,6 +102,14 @@ export function CameraRig({ session }) {
         desired.y = r.pos.y + height + (1 - k) * 1.2;
         camera.position.copy(desired);
       } else {
+        // Ride along with the car first, then spring toward the desired point. Without
+        // this the spring trails a fixed fraction of a second behind: ~12 m at 160 km/h,
+        // far enough for rivals to get between the camera and the car.
+        if (!session.paused || session.mp) {
+          const lv = car.vehicle.body.linvel();
+          camera.position.x += lv.x * dt;
+          camera.position.z += lv.z * dt;
+        }
         // critically damped spring toward the desired point
         const stiffness = 60;
         const damping = 2 * Math.sqrt(stiffness);

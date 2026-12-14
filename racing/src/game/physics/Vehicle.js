@@ -88,7 +88,20 @@ export class Vehicle {
     this.impactCooldown = 0;
     this.events = []; // {type:'shift'|'impact', ...}
     this.surfaceGrip = 1;
+    this.surfaceSpeed = 1; // top-speed factor of the surface (soft ground drags)
     this.prevVel = { x: 0, y: 0, z: 0 };
+    // Arcade handling (set by the session): more grip, quicker steering, drift
+    // boosts, light damage. false = the original simulation feel.
+    this.arcade = false;
+    this.boostTime = 0; // seconds of boost left (turbo item, drift boost)
+    this.boostPower = 1.7;
+    this.boostTop = 1.22;
+    this.boosting = false;
+    this.driftCharge = 0; // builds while drifting on the handbrake
+    this.spin = null; // active spin-out {t, dur, turns, dir, v0, keep}
+    this.slowTime = 0; // seconds left stuck in something sticky
+    this.slowFactor = 1; // top-speed factor while stuck
+    this.airTime = 0;
     this.throttle = 0;
     this.brake = 0;
     this.handbrake = false;
@@ -123,13 +136,59 @@ export class Vehicle {
 
     let throttle = clamp(input.throttle || 0, 0, 1);
     let brake = clamp(input.brake || 0, 0, 1);
-    const steerIn = clamp(input.steer || 0, -1, 1);
-    const handbrake = !!input.handbrake;
+    let steerIn = clamp(input.steer || 0, -1, 1);
+    let handbrake = !!input.handbrake;
+    const arcade = this.arcade;
 
     // grounded check
     let contacts = 0;
     for (let i = 0; i < 4; i++) if (c.wheelIsInContact(i)) contacts++;
     this.grounded = contacts >= 2;
+    if (!this.grounded) this.airTime += dt;
+    else {
+      if (this.airTime > 0.3) this.events.push({ type: 'land', air: this.airTime });
+      this.airTime = 0;
+    }
+
+    // Spin-out (hit by an item): the driver has no control until it ends.
+    let spinning = false;
+    if (this.spin) {
+      this.spin.t += dt;
+      if (this.spin.t >= this.spin.dur) this.spin = null;
+      else {
+        spinning = true;
+        throttle = 0;
+        brake = 0;
+        steerIn = 0;
+        handbrake = false;
+      }
+    }
+
+    // Stuck in slime: the car is held to a crawl and cannot boost its way out.
+    const stuck = this.slowTime > 0;
+    if (stuck) {
+      this.slowTime -= dt;
+      this.boostTime = 0;
+    }
+    this.stuck = stuck;
+
+    // Boost (turbo item / drift boost): a shove that works even off the throttle.
+    const boosting = this.boostTime > 0 && !spinning && !input.locked;
+    if (this.boostTime > 0) this.boostTime -= dt;
+    this.boosting = boosting;
+    if (boosting && brake < 0.1) throttle = 1;
+
+    // Drift boost (arcade): hold a handbrake drift to charge, release to fire.
+    if (arcade && !spinning) {
+      if (handbrake && this.grounded && absV > 9 && Math.abs(lat) > 2) this.driftCharge = Math.min(2, this.driftCharge + dt);
+      else if (!handbrake) {
+        if (this.handbrake && this.driftCharge > 0.45) {
+          this.addBoost(0.45 + this.driftCharge * 0.55, { power: 1.55, top: 1.15 });
+          this.events.push({ type: 'driftBoost', level: this.driftCharge > 1.3 ? 2 : 1 });
+        }
+        this.driftCharge = 0;
+      }
+    }
 
     // Reverse logic: brake while (nearly) stopped drives backwards.
     let reversing = false;
@@ -138,7 +197,7 @@ export class Vehicle {
     }
 
     // Nitro
-    this.nitroActive = !!input.nitro && !input.locked && this.nitro > 0.01 && throttle > 0.1 && !reversing;
+    this.nitroActive = !!input.nitro && !input.locked && !spinning && this.nitro > 0.01 && throttle > 0.1 && !reversing;
     if (this.nitroActive) this.nitro = Math.max(0, this.nitro - dt * 0.25);
     else this.nitro = Math.min(1, this.nitro + dt * (this.drifting ? 0.09 : 0.035));
 
@@ -180,10 +239,12 @@ export class Vehicle {
 
     // Engine force (power-limited, traction-capped)
     const dmgMul = 1 - this.damage * 0.22;
-    const power = spec.power * (this.nitroActive ? spec.nitroPowerMul : 1) * dmgMul;
-    const cap = spec.maxDriveForce * (this.nitroActive ? 1.2 : 1);
+    // nitro and boost do not multiply: the stronger one applies
+    const power = spec.power * Math.max(this.nitroActive ? spec.nitroPowerMul : 1, boosting ? this.boostPower : 1) * dmgMul;
+    const cap = spec.maxDriveForce * Math.max(this.nitroActive ? 1.2 : 1, boosting ? 1.4 : 1);
     let drive = 0;
-    const vmax = spec.topSpeed * (this.nitroActive ? 1.14 : 1) * (1 - this.damage * 0.08);
+    let vmax = spec.topSpeed * Math.max(this.nitroActive ? 1.14 : 1, boosting ? this.boostTop : 1) * (1 - this.damage * 0.08);
+    if (stuck) vmax = spec.topSpeed * this.slowFactor;
     if (reversing) {
       drive = fs > -14 ? -spec.maxDriveForce * 0.5 * brake : 0;
       brake = 0;
@@ -233,11 +294,11 @@ export class Vehicle {
 
     // Steering: speed-sensitive with smoothing and a small counter-steer assist.
     const speedFrac = clamp(absV / spec.topSpeed, 0, 1);
-    const maxSteer = lerp(spec.steerMax, spec.steerHighSpeed, Math.pow(speedFrac, 0.6));
+    const maxSteer = lerp(spec.steerMax, spec.steerHighSpeed * (arcade ? 1.4 : 1), Math.pow(speedFrac, 0.6));
     let target = steerIn * maxSteer;
     const slipAngle = absV > 3 ? Math.atan2(lat, absV) : 0;
     if (absV > 8 && fs > 0) target += clamp(slipAngle * 0.35, -0.12, 0.12);
-    const rate = (steerIn === 0 ? 5 : 3.2) * (1 + speedFrac * 0.4);
+    const rate = (steerIn === 0 ? 5 : 3.2) * (1 + speedFrac * 0.4) * (arcade ? 1.45 : 1);
     const ds = clamp(target - this.steer, -rate * dt, rate * dt);
     this.steer += ds;
     c.setWheelSteering(0, this.steer);
@@ -253,14 +314,19 @@ export class Vehicle {
     } else if (powerOver) {
       rearGrip *= 0.82;
     }
-    const frontGrip = spec.grip * sg;
-    rearGrip *= sg;
+    // arcade: stickier tyres; spin-out: tyres let go so the car pirouettes along its path
+    const gripMul = spinning ? 0.28 : arcade ? 1.2 : 1;
+    const frontGrip = spec.grip * sg * gripMul;
+    rearGrip *= sg * gripMul;
+    if (spinning) rearSide = 0.2;
     // speed-dependent grip boost from downforce
     const aero = 1 + speedFrac * (spec.style === 'proto' ? 0.35 : 0.18);
     c.setWheelFrictionSlip(0, frontGrip * aero);
     c.setWheelFrictionSlip(1, frontGrip * aero);
     c.setWheelFrictionSlip(2, rearGrip * aero);
     c.setWheelFrictionSlip(3, rearGrip * aero);
+    c.setWheelSideFrictionStiffness(0, spinning ? 0.2 : 1);
+    c.setWheelSideFrictionStiffness(1, spinning ? 0.2 : 1);
     c.setWheelSideFrictionStiffness(2, rearSide);
     c.setWheelSideFrictionStiffness(3, rearSide);
 
@@ -278,7 +344,8 @@ export class Vehicle {
     const vel = body.linvel();
     const sp = Math.hypot(vel.x, vel.y, vel.z);
     if (sp > 0.1) {
-      const cd = (spec.power / spec.topSpeed ** 3) * 0.92;
+      // soft surfaces (sand, mud) scale the top speed: drag grows by 1/f^3
+      const cd = ((spec.power / spec.topSpeed ** 3) * 0.92) / this.surfaceSpeed ** 3;
       const offroadDrag = (1 - sg) * m * 0.9;
       const k = (cd * sp * sp + offroadDrag * Math.min(sp, 25) / 25) * dt;
       body.applyImpulse({ x: (-vel.x / sp) * k, y: (-vel.y / sp) * k, z: (-vel.z / sp) * k }, true);
@@ -289,25 +356,60 @@ export class Vehicle {
       body.applyImpulse({ x: -up.x * df * dt, y: -up.y * df * dt, z: -up.z * df * dt }, true);
     }
 
+    // Arcade lateral hold: extra side force at the centre of mass. The car follows
+    // its nose and resists spinning, with no extra body roll (unlike tyre grip).
+    if (arcade && this.grounded && !spinning && !handbrake && absV > 4 && Math.abs(lat) > 0.3) {
+      const a = Math.min(Math.abs(lat) * 2.5, 4.2) * sg;
+      const k = -Math.sign(lat) * a * m * dt;
+      body.applyImpulse({ x: right.x * k, y: 0, z: right.z * k }, true);
+    }
+
+    // Stuck: haul the car down to the sticky top speed (about 1.4 g), then hold it there.
+    if (stuck && this.grounded) {
+      const lv3 = body.linvel();
+      const h3 = Math.hypot(lv3.x, lv3.z);
+      const cap = spec.topSpeed * this.slowFactor;
+      if (h3 > cap) {
+        const k = Math.max(cap, h3 - 14 * dt) / h3;
+        body.setLinvel({ x: lv3.x * k, y: lv3.y, z: lv3.z * k }, true);
+      }
+    }
+
+    // Spin-out: scrub speed along the path while the body turns (set below).
+    if (spinning) {
+      const sp2 = this.spin;
+      const lv2 = body.linvel();
+      const h = Math.hypot(lv2.x, lv2.z);
+      const targetV = sp2.v0 * (1 - (1 - sp2.keep) * (sp2.t / sp2.dur));
+      if (h > targetV && h > 0.5) {
+        const k = targetV / h;
+        body.setLinvel({ x: lv2.x * k, y: lv2.y, z: lv2.z * k }, true);
+      }
+    }
+
     // Stability: limit yaw rate, keep the car upright.
     const av = body.angvel();
     let ax = av.x;
     let ay = av.y;
     let az = av.z;
     const yawLimit = 2.6;
-    if (Math.abs(ay) > yawLimit) ay = Math.sign(ay) * yawLimit;
-    // damp roll/pitch rates (prevents cartwheels after big hits)
-    const rp = this.grounded ? 0.94 : 0.9;
+    if (spinning) {
+      // whole turns over the spin, eased in and out, so it ends facing the way it started
+      const sp2 = this.spin;
+      ay = sp2.dir * ((sp2.turns * Math.PI * 2) / sp2.dur) * (Math.PI / 2) * Math.sin((Math.PI * sp2.t) / sp2.dur);
+    } else if (Math.abs(ay) > yawLimit) ay = Math.sign(ay) * yawLimit;
+    // damp roll/pitch rates (prevents cartwheels after big hits; arcade: flat in the air)
+    const rp = this.grounded ? 0.94 : arcade ? 0.86 : 0.9;
     // project angular velocity on world up = yaw, rest = roll/pitch
     ax *= rp;
     az *= rp;
     body.setAngvel({ x: ax, y: ay, z: az }, true);
-    // self-righting torque when tilted (anti-flip)
-    if (up.y < 0.82) {
-      const tx = up.z; // cross(up, worldUp) = (up.z*1 - 0, 0, -up.x) for worldUp(0,1,0)
-      const tz = -up.x;
+    // self-righting torque when tilted (anti-flip). Torque along cross(up, worldUp)
+    // = (-up.z, 0, up.x) turns the car's up vector back toward the sky.
+    const tiltLimit = !this.grounded && arcade ? 0.985 : 0.82;
+    if (up.y < tiltLimit) {
       const strength = m * (up.y < 0.4 ? 9 : 4) * dt;
-      body.applyTorqueImpulse({ x: tx * strength, y: 0, z: tz * strength }, true);
+      body.applyTorqueImpulse({ x: -up.z * strength, y: 0, z: up.x * strength }, true);
     }
     if (up.y < 0.25) {
       this.upsideTimer += dt;
@@ -347,12 +449,42 @@ export class Vehicle {
     const dy = v.y - this.prevVel.y + 9.81 * dt;
     const dz = v.z - this.prevVel.z;
     const dv = Math.hypot(dx, dy * 0.5, dz);
-    if (dv > 1.4 && this.impactCooldown <= 0) {
+    // Mostly-vertical changes are ramps and landings (reported as 'land'), not crashes.
+    const vertical = Math.hypot(dx, dz) < 1;
+    if (dv > 1.4 && !vertical && this.impactCooldown <= 0) {
       this.lastImpact = dv;
       this.impactCooldown = 0.12;
-      if (dv > 3) this.damage = Math.min(1, this.damage + (dv - 3) * 0.011);
+      if (dv > 3) this.damage = Math.min(1, this.damage + (dv - 3) * 0.011 * (this.arcade ? 0.4 : 1));
       this.events.push({ type: 'impact', strength: dv });
     }
+  }
+
+  // Extra shove for `seconds` (turbo item, drift boost, boost pads).
+  addBoost(seconds, { power = 1.7, top = 1.22 } = {}) {
+    this.boostTime = Math.max(this.boostTime, seconds);
+    this.boostPower = power;
+    this.boostTop = top;
+  }
+
+  // Drove into something sticky: top speed is cut to `factor` for `seconds`.
+  slowDown({ seconds = 2.8, factor = 0.42 } = {}) {
+    this.slowTime = Math.max(this.slowTime, seconds);
+    this.slowFactor = factor;
+    this.boostTime = 0;
+    this.driftCharge = 0;
+    return true;
+  }
+
+  // Hit by an item: spin `turns` whole turns over `dur` seconds, keeping
+  // `keep` of the current speed. Returns false if already spinning.
+  spinOut({ dur = 1.4, turns = 2, keep = 0.45, hop = 0 } = {}) {
+    if (this.spin) return false;
+    const v = this.body.linvel();
+    this.spin = { t: 0, dur, turns, keep, dir: Math.random() < 0.5 ? -1 : 1, v0: Math.hypot(v.x, v.z) };
+    this.boostTime = 0;
+    this.driftCharge = 0;
+    if (hop > 0 && this.grounded) this.body.applyImpulse({ x: 0, y: this.spec.mass * hop, z: 0 }, true);
+    return true;
   }
 
   wheelState(i) {
@@ -381,6 +513,11 @@ export class Vehicle {
     this.upsideTimer = 0;
     this.needsReset = false;
     this.gear = 1;
+    this.spin = null;
+    this.slowTime = 0;
+    this.boostTime = 0;
+    this.driftCharge = 0;
+    this.airTime = 0;
   }
 
   dispose() {

@@ -3,6 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtTime } from '../game/RaceSession.js';
 import { useSettings } from '../state/settings.js';
+import { ItemIcon } from './ItemIcon.jsx';
+import { audio } from '../audio/AudioEngine.js';
+import { ITEMS, ITEM_IDS, ITEM_CFG } from '../../shared/items.js';
+import { getSurface } from '../../shared/surfaces.js';
 
 const ARC_START = 135;
 const ARC_SWEEP = 270;
@@ -16,13 +20,15 @@ const arcPath = (cx, cy, r, a0, a1) => {
   return `M${x0},${y0} A${r},${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1},${y1}`;
 };
 
-export function HUD({ session, fps }) {
+export function HUD({ session, fps, touch = false }) {
   const units = useSettings((s) => s.units);
   const showFps = useSettings((s) => s.showFps);
   const refs = {
     speed: useRef(), gear: useRef(), rpmArc: useRef(), lap: useRef(), pos: useRef(), time: useRef(), lapTime: useRef(),
     best: useRef(), last: useRef(), nitro: useRef(), nitroBar: useRef(), dmg: useRef(), ping: useRef(), mapDots: useRef(),
+    drift: useRef(), slot: useRef(), itemName: useRef(), shieldBar: useRef(), surface: useRef(), root: useRef(),
   };
+  const iconRefs = useRef({});
   const [countdown, setCountdown] = useState(null);
   const [wrongWay, setWrongWay] = useState(false);
   const [standings, setStandings] = useState([]);
@@ -42,7 +48,7 @@ export function HUD({ session, fps }) {
     // Every DOM write costs style/layout/paint work on top of the 3D frame, so
     // values are written only when they change, and at the rate the eye needs.
     let frame = 0;
-    const last = { sp: -1, gear: -1, f: -1, col: '', n: -1, na: null, d: -1, st: '' };
+    const last = { sp: -1, gear: -1, f: -1, col: '', n: -1, na: null, d: -1, st: '', dr: -1, shown: '', cls: '', sh: -1, surf: '', stuck: false };
     const loop = () => {
       const r = refs;
       frame++;
@@ -89,6 +95,43 @@ export function HUD({ session, fps }) {
         r.dmg.current.style.transform = `scaleX(${d})`;
         last.d = d;
       }
+      // green glow round the screen while stuck in slime
+      if (!!hud.stuck !== last.stuck && r.root.current) {
+        last.stuck = !!hud.stuck;
+        r.root.current.classList.toggle('slimed', last.stuck);
+      }
+      // drift-boost charge (arcade handling)
+      if (r.drift.current) {
+        const dr = Math.round(Math.min(1, hud.drift / 1.3) * 50) / 50;
+        if (dr !== last.dr) {
+          r.drift.current.style.transform = `scaleX(${dr})`;
+          r.drift.current.parentNode.className = `drift-bar ${hud.drift > 1.3 ? 'super' : hud.drift > 0.45 ? 'ready' : ''}`;
+          last.dr = dr;
+        }
+      }
+      // item slot: empty, roulette spinning, or ready to use
+      if (r.slot.current) {
+        const rolling = hud.item && !hud.itemReady;
+        const shown = !hud.item ? '' : rolling ? ITEM_IDS[Math.floor(frame / 4) % ITEM_IDS.length] : hud.item;
+        if (shown !== last.shown) {
+          for (const id of ITEM_IDS) if (iconRefs.current[id]) iconRefs.current[id].style.opacity = id === shown ? 1 : 0;
+          last.shown = shown;
+        }
+        const cls = !hud.item ? 'empty' : rolling ? 'rolling' : 'ready';
+        if (cls !== last.cls) {
+          r.slot.current.className = `item-slot ${cls}`;
+          r.slot.current.style.setProperty('--item', cls === 'ready' ? ITEMS[hud.item].color : '#8b93a7');
+          if (r.itemName.current) r.itemName.current.textContent = cls === 'ready' ? ITEMS[hud.item].name : cls === 'rolling' ? '...' : 'Item';
+          if (cls === 'ready') audioReady(hud.item);
+          last.cls = cls;
+        }
+        const sh = Math.round(Math.min(1, hud.shield / ITEM_CFG.shieldMs) * 40) / 40;
+        if (sh !== last.sh && r.shieldBar.current) {
+          r.shieldBar.current.style.transform = `scaleX(${sh})`;
+          r.shieldBar.current.parentNode.style.opacity = sh > 0 ? 1 : 0;
+          last.sh = sh;
+        }
+      }
       if (hud.countdown !== lastCd) {
         lastCd = hud.countdown;
         setCountdown(hud.countdown);
@@ -103,6 +146,14 @@ export function HUD({ session, fps }) {
         if (r.best.current) r.best.current.textContent = fmtTime(hud.bestLap);
         if (r.last.current) r.last.current.textContent = fmtTime(hud.lastLap);
         if (r.ping.current) r.ping.current.textContent = hud.ping ? `${hud.ping} ms` : '';
+        // what the tyres are on, when it is not plain tarmac
+        const surf = hud.surface || 'tarmac';
+        if (surf !== last.surf && r.surface.current) {
+          const el = r.surface.current;
+          el.textContent = surf === 'offroad' ? 'OFF ROAD' : getSurface(surf).name.toUpperCase();
+          el.className = `surface-chip ${surf === 'tarmac' ? 'hidden' : surf}`;
+          last.surf = surf;
+        }
         // re-render the list only when the order or a status actually changed
         const sig = hud.standings.map((x) => `${x.id}${x.pos}${x.finished ? 'f' : ''}${x.connected ? '' : 'd'}${x.name}`).join('|');
         if (sig !== last.st) {
@@ -120,7 +171,7 @@ export function HUD({ session, fps }) {
   const practice = session.totalLaps > 100;
   const redFrom = ARC_START + ARC_SWEEP * 0.9;
   return (
-    <div className="hud">
+    <div className={`hud ${touch ? 'touch' : ''}`} ref={refs.root}>
       <div className="tl">
         {!practice && session.cars.length > 1 && (
           <div className="hud-box">
@@ -219,8 +270,34 @@ export function HUD({ session, fps }) {
         </div>
       </div>
 
+      {session.items && (
+        <div className="bc" onPointerDown={touch ? () => session.useItem() : undefined}>
+          <div className="shield-timer">
+            <i ref={refs.shieldBar} />
+          </div>
+          <div className="item-slot empty" ref={refs.slot}>
+            {ITEM_IDS.map((id) => (
+              <span key={id} className="item-icon" style={{ opacity: 0 }} ref={(el) => (iconRefs.current[id] = el)}>
+                <ItemIcon item={id} size={58} />
+              </span>
+            ))}
+            <kbd>{touch ? 'TAP' : 'F'}</kbd>
+          </div>
+          <div className="item-name" ref={refs.itemName}>Item</div>
+        </div>
+      )}
+
       <div className="bl">
-        <div className="hud-label" style={{ marginLeft: 20 }}>Nitro</div>
+        <div className="surface-chip hidden" ref={refs.surface} />
+        {session.arcade && (
+          <>
+            <div className="hud-label" style={{ marginLeft: 20 }}>Drift boost</div>
+            <div className="drift-bar">
+              <i ref={refs.drift} />
+            </div>
+          </>
+        )}
+        <div className="hud-label" style={{ marginLeft: 20, marginTop: session.arcade ? 10 : 0 }}>Nitro</div>
         <div className="nitro-bar" ref={refs.nitro}>
           <i ref={refs.nitroBar} />
         </div>
@@ -248,6 +325,10 @@ export function HUD({ session, fps }) {
       {showFps && <div className="fps">{fps} FPS</div>}
     </div>
   );
+}
+
+function audioReady(item) {
+  audio.itemReady(item);
 }
 
 // Canvas minimap: track outline + every car as a dot.

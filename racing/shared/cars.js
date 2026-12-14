@@ -1,6 +1,7 @@
 // Car specifications shared by client (physics/visuals) and server (validation).
 // All units SI: kg, watts, newtons, m/s, metres.
 // The car's local forward axis is +Z, up is +Y.
+// offroad (0..1): how little loose surfaces (dirt, sand, mud) slow the car down.
 
 export const CARS = [
   {
@@ -102,6 +103,7 @@ export const CARS = [
     nitroPowerMul: 1.45,
     gears: 7,
     redline: 8500,
+    offroad: 0.15,
   },
   {
     id: 'nova',
@@ -128,6 +130,61 @@ export const CARS = [
     gears: 1,
     redline: 16000,
     electric: true,
+    offroad: 0.3,
+  },
+  {
+    id: 'hopper',
+    name: 'Dune Hopper',
+    tagline: 'Featherweight buggy. Floats over sand and dirt, loves to jump.',
+    style: 'buggy',
+    color: '#ffb703',
+    mass: 980,
+    power: 305000,
+    maxDriveForce: 12500,
+    topSpeed: 55, // ~198 km/h
+    grip: 2.7,
+    rearGripBias: 0.95,
+    steerMax: 0.62,
+    steerHighSpeed: 0.16,
+    brakeForce: 95,
+    suspensionStiffness: 30,
+    drive: 'rwd',
+    dims: { width: 1.9, height: 1.45, length: 3.6 },
+    wheelBase: 2.35,
+    track: 1.56,
+    wheelRadius: 0.4,
+    tyreWidth: 0.34,
+    nitroPowerMul: 1.5,
+    gears: 5,
+    redline: 8200,
+    offroad: 0.85,
+  },
+  {
+    id: 'brute',
+    name: 'Brute 4x4',
+    tagline: 'Big pickup. Shrugs off mud, bumps and rivals.',
+    style: 'truck',
+    color: '#3a7d44',
+    mass: 1950,
+    power: 480000,
+    maxDriveForce: 21000,
+    topSpeed: 57, // ~205 km/h
+    grip: 2.5,
+    rearGripBias: 1.0,
+    steerMax: 0.52,
+    steerHighSpeed: 0.13,
+    brakeForce: 95,
+    suspensionStiffness: 34,
+    drive: 'awd',
+    dims: { width: 2.05, height: 1.75, length: 4.9 },
+    wheelBase: 3.0,
+    track: 1.7,
+    wheelRadius: 0.44,
+    tyreWidth: 0.34,
+    nitroPowerMul: 1.5,
+    gears: 6,
+    redline: 6200,
+    offroad: 0.7,
   },
 ];
 
@@ -151,6 +208,7 @@ export function carStats(car) {
     accel: norm(car.power / car.mass, 'powerToWeight'),
     handling: norm(car.grip + car.steerHighSpeed * 4, 'handlingScore'),
     drift: 1.2 - car.rearGripBias * 0.85,
+    offroad: 0.25 + 0.75 * (car.offroad || 0),
   };
 }
 

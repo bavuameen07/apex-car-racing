@@ -10,8 +10,44 @@ export const AUTO_TIERS = [
   { dpr: 1, shadows: 1024, post: true, ao: false, antialias: false, blur: false },
   { dpr: 0.85, shadows: 1024, post: true, ao: false, antialias: false, blur: false },
   { dpr: 0.75, shadows: 1024, post: true, ao: false, antialias: false, blur: false },
-  { dpr: 0.7, shadows: 512, post: false, ao: false, antialias: false, blur: false },
+  // the lowest level keeps the (by now very cheap) post chain: switching it off
+  // mid-race would recompile every shader, a freeze of several seconds
+  { dpr: 0.6, shadows: 512, post: true, ao: false, antialias: false, blur: false },
 ];
+
+// Auto remembers the level this device settled on, so the next race starts
+// there instead of stepping down again in the first seconds.
+const AUTO_TIER_KEY = 'apex-auto-tier';
+export function savedAutoTier() {
+  try {
+    const n = Number(localStorage.getItem(AUTO_TIER_KEY));
+    return Number.isInteger(n) ? Math.max(0, Math.min(AUTO_TIERS.length - 1, n)) : 0;
+  } catch {
+    return 0;
+  }
+}
+// Where a race should start. Normally the remembered level; every fourth race
+// it tries one level better, so a device is not left low for ever because of
+// one bad moment (another program using the GPU, a hot laptop).
+export function startAutoTier(floor = 0) {
+  const saved = savedAutoTier();
+  let races = 0;
+  try {
+    races = (Number(localStorage.getItem('apex-auto-races')) || 0) + 1;
+    localStorage.setItem('apex-auto-races', String(races));
+  } catch {
+    /* ignore */
+  }
+  const probe = saved > floor && races % 4 === 0;
+  return Math.max(floor, probe ? saved - 1 : saved);
+}
+export function saveAutoTier(n) {
+  try {
+    localStorage.setItem(AUTO_TIER_KEY, String(n));
+  } catch {
+    /* private mode: just not remembered */
+  }
+}
 
 export const QUALITY = {
   auto: { ...AUTO_TIERS[0], scenery: 0.8, auto: true },
@@ -32,8 +68,13 @@ export const useSettings = create(
       laps: 3,
       aiCount: 5,
       weather: 'clear',
+      items: true, // power-up boxes in races
+      handling: 'arcade', // arcade | sim
       quality: 'auto',
+      fpsLimit: 'smooth', // smooth (60 or just above, evenly paced) | max (every screen refresh)
       gearbox: 'auto', // auto | manual (Q/E)
+      touchControls: 'auto', // auto (phones/tablets) | on | off
+      autoGas: true, // touch: accelerate automatically, brake to slow down
       camera: 'chase', // chase | far | hood | cockpit
       showFps: false,
       volume: { master: 0.8, engine: 0.8, environment: 0.6, effects: 0.85, ui: 0.6 },

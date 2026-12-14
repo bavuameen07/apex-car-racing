@@ -87,6 +87,21 @@ export function buildTrack(def) {
     samples[k].curv = dyaw / (6 * step); // 1/m, signed
   }
 
+  // road surface per sample (base surface, overridden by zones)
+  const base = def.surface || 'tarmac';
+  for (let k = 0; k < count; k++) {
+    const f = k / count;
+    let surf = base;
+    for (const [from, to, id] of def.zones || []) if (f >= from && f < to) surf = id;
+    samples[k].surf = surf;
+  }
+  // jumps: ramps across the road
+  const jumps = (def.jumps || []).map((j, i) => {
+    const idx = Math.round(j.at * count) % count;
+    const sm = samples[idx];
+    return { index: i, sample: idx, s: sm.s, x: sm.x, z: sm.z, yaw: sm.yaw, tx: sm.tx, tz: sm.tz, rx: sm.rx, rz: sm.rz, length: j.length, height: j.height };
+  });
+
   const width = def.roadWidth;
   const cpCount = def.checkpoints || 12;
   const checkpoints = [];
@@ -104,6 +119,8 @@ export function buildTrack(def) {
     width,
     checkpoints,
     segLen: length / cpCount,
+    jumps,
+    mixed: new Set(samples.map((sm) => sm.surf)).size > 1,
   };
   cache.set(def.id, track);
   return track;
@@ -165,6 +182,23 @@ export function sampleAt(track, s) {
     yaw: Math.atan2(tx, tz),
     curv: a.curv,
   };
+}
+
+// Ramp profile shared by physics colliders and the visual mesh: rises smoothly
+// from the road to `height` over `length` metres (gentle entry, no kerb to hit).
+// Returns points [d, y] (d = metres along the ramp).
+export function rampProfile(jump, segments = 4) {
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const f = i / segments;
+    pts.push([f * jump.length, jump.height * Math.pow(f, 1.5)]);
+  }
+  return pts;
+}
+
+// Surface id of the road at a sample index ('tarmac' | 'dirt' | 'sand' | 'mud').
+export function surfaceAtIndex(track, index) {
+  return track.samples[index]?.surf || 'tarmac';
 }
 
 // Grid slot positions behind the start/finish line, two abreast, staggered.

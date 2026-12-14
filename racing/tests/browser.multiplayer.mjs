@@ -88,6 +88,21 @@ try {
     requestAnimationFrame(f);
   }));
   check(jumps.maxStep < 3, `remote car moves smoothly (max per-frame step ${jumps.maxStep.toFixed(2)} m over ${jumps.n} frames)`);
+  // power-ups: both machines show the same boxes and, once collected, the same inventories
+  const itemsNow = (p) => p.evaluate(() => { const s = window.__race; return s.items ? { boxes: s.items.boxes.length, held: [...s.items.held.entries()].map(([id, h]) => id + ':' + h.item).sort().join(',') } : null; });
+  await A.page.waitForFunction(() => window.__race.items?.held.size >= 1, null, { timeout: 30000 }).catch(() => {});
+  await sleep(400);
+  const [ia, ib] = await Promise.all([itemsNow(A.page), itemsNow(B.page)]);
+  check(!!ia && ia.boxes >= 16 && ia.boxes === ib.boxes, `both clients have the same ${ia?.boxes} item boxes`);
+  check(!!ia?.held && ia.held === ib.held, `inventories match on both machines, decided by the server (${ia?.held})`);
+  // whoever holds an item uses it with F: it leaves both inventories
+  const holder = await A.page.evaluate(() => window.__race.items.held.has(window.__race.local.id)) ? A : B;
+  const holderId = await holder.page.evaluate(() => window.__race.local.id);
+  await holder.page.waitForFunction(() => { const s = window.__race; const h = s.items.held.get(s.local.id); return h && s.items.now >= h.readyAt; }, null, { timeout: 5000 }).catch(() => {});
+  await holder.page.keyboard.press('KeyF');
+  await sleep(700);
+  const gone = await Promise.all([A, B].map((x) => x.page.evaluate((id) => !window.__race.items.held.has(id), holderId)));
+  check(gone[0] && gone[1], 'pressing F uses the item: it disappears from the inventory on both machines');
   // server-side progress reaches clients
   const pos = await A.page.evaluate(() => window.__race.lastSnap?.players.map((p) => `${p.id}:P${p.pos}:L${p.lap}`).join(' '));
   check(!!pos, `server standings in snapshots: ${pos}`);

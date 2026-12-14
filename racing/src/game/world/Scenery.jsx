@@ -78,17 +78,22 @@ function useInstances(ref, items, apply, deps) {
 }
 
 // ------------------------------------------------------------------ ground
-function Ground({ track, theme }) {
+// southEdge: where the land ends (tracks with a sea to the south). The plane
+// stops there, otherwise it would cover the water.
+function Ground({ track, theme, southEdge }) {
   const b = useMemo(() => bounds(track), [track]);
+  const north = b.cz + 2500;
+  const south = southEdge ?? b.cz - 2500;
+  const depth = north - south;
   const tex = useMemo(() => {
     const t = groundTexture(theme.ground).clone();
-    t.repeat.set(220, 220);
+    t.repeat.set(220, (220 * depth) / 5000);
     t.needsUpdate = true;
     return t;
-  }, [theme]);
+  }, [theme, depth]);
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[b.cx, -0.01, b.cz]} receiveShadow>
-      <planeGeometry args={[5000, 5000]} />
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[b.cx, -0.01, south + depth / 2]} receiveShadow>
+      <planeGeometry args={[5000, depth]} />
       <meshStandardMaterial map={tex} roughness={1} color={theme.time === 'night' ? '#777' : '#fff'} />
     </mesh>
   );
@@ -121,8 +126,8 @@ function Trees({ track, kind, count, seed, shadows, keep }) {
       d.position.set(it.x, 6 * s, it.z);
       d.scale.set(s, s * (1 + it.r * 0.4), s);
     } else if (palm) {
-      d.position.set(it.x, 9.2 * s, it.z);
-      d.scale.set(s * 1.2, s * 0.35, s * 1.2);
+      d.position.set(it.x, 9.0 * s, it.z);
+      d.scale.set(s, s, s);
     } else {
       d.position.set(it.x, 5.2 * s, it.z);
       d.scale.set(s * (1 + it.r * 0.3), s, s * (1 + it.r * 0.2));
@@ -143,10 +148,23 @@ function Trees({ track, kind, count, seed, shadows, keep }) {
   const crownGeo = useMemo(() => {
     if (pine) return new THREE.ConeGeometry(2.6, 7, 9);
     if (palm) {
-      // fronds: flattened star-ish shape
-      const g = new THREE.ConeGeometry(4, 2, 7, 1, true);
-      g.rotateX(Math.PI);
-      return g;
+      // a crown of long fronds that arch outward and droop at the tips
+      const fronds = [];
+      for (let k = 0; k < 8; k++) {
+        const g = new THREE.ConeGeometry(0.62, 4.6, 4, 3);
+        g.scale(1, 1, 0.22); // a flat blade
+        g.translate(0, 2.3, 0); // base at the trunk top
+        const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const y = p.getY(i);
+          p.setZ(i, p.getZ(i) - 0.085 * y * y); // droop grows toward the tip
+        }
+        g.rotateX(Math.PI / 2 - 0.42 - (k % 2) * 0.22); // lean outward, alternate heights
+        g.rotateY((k / 8) * Math.PI * 2);
+        g.computeVertexNormals();
+        fronds.push(g);
+      }
+      return mergeGeometries(fronds);
     }
     const g = new THREE.IcosahedronGeometry(3, 1);
     const p = g.attributes.position;
@@ -437,7 +455,9 @@ function Skyline({ track, night, count = 140 }) {
 }
 
 // ------------------------------------------------------------------- ocean
-function Ocean({ track }) {
+const shoreline = (track) => bounds(track).minZ - 55;
+
+function Ocean({ track, color = '#1f5d7a' }) {
   const b = useMemo(() => bounds(track), [track]);
   const mat = useRef();
   const tex = useMemo(() => {
@@ -464,20 +484,200 @@ function Ocean({ track }) {
   });
   // ocean on the south side (negative z) beyond the track
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[b.cx, -0.6, b.minZ - 1250]}>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[b.cx, -0.3, shoreline(track) - 1195]}>
       <planeGeometry args={[6000, 2400]} />
-      <meshStandardMaterial ref={mat} color="#1f5d7a" roughness={0.12} metalness={0.3} bumpMap={tex} bumpScale={0.8} envMapIntensity={1.4} />
+      <meshStandardMaterial ref={mat} color={color} roughness={0.12} metalness={0.3} bumpMap={tex} bumpScale={0.8} envMapIntensity={1.4} />
     </mesh>
   );
 }
 
+// Strip of pale wet sand along the waterline.
 function Beach({ track }) {
   const b = useMemo(() => bounds(track), [track]);
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[b.cx, -0.004, b.minZ - 80]}>
-      <planeGeometry args={[6000, 60]} />
-      <meshStandardMaterial color="#d9c49b" roughness={1} />
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[b.cx, -0.004, shoreline(track) + 16]}>
+      <planeGeometry args={[6000, 34]} />
+      <meshStandardMaterial color="#e9dcb8" roughness={0.75} />
     </mesh>
+  );
+}
+
+// ------------------------------------------------------- beach & canyon
+// Boulders beside the road and scattered over the land.
+function Rocks({ track, count, color, seed, keep, shadows }) {
+  const items = useMemo(
+    () =>
+      [
+        ...scatterBeside(track, Math.floor(count * 0.55), { minOff: 2.5, maxOff: 45, seed, clearance: 3 }),
+        ...scatterArea(track, Math.floor(count * 0.45), { seed: seed + 1, clearance: 10, margin: 220 }),
+      ].filter((it) => !keep || keep(it)),
+    [track, count, seed, keep],
+  );
+  const ref = useRef();
+  const geo = useMemo(() => {
+    const g = new THREE.DodecahedronGeometry(1, 0);
+    const p = g.attributes.position;
+    const r = rng(seed + 9);
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.8 + r() * 0.4), p.getY(i) * (0.7 + r() * 0.4), p.getZ(i) * (0.8 + r() * 0.4));
+    g.computeVertexNormals();
+    return g;
+  }, [seed]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  useInstances(ref, items, (it, i, d, c) => {
+    const sz = 0.5 + it.r * it.r * 3.4;
+    d.position.set(it.x, sz * 0.32, it.z);
+    d.rotation.set(it.r * 3, it.r * 9, it.r * 5);
+    d.scale.set(sz * (0.9 + it.r * 0.5), sz * 0.7, sz);
+    c.set(color).offsetHSL(0, 0, (it.r - 0.5) * 0.14);
+  }, [items, color]);
+  return (
+    <instancedMesh ref={ref} args={[geo, null, items.length]} castShadow={shadows} receiveShadow={shadows} frustumCulled={false}>
+      <meshStandardMaterial flatShading roughness={0.95} />
+    </instancedMesh>
+  );
+}
+
+// Saguaro-style cacti: trunk and two arms merged into one instanced shape.
+function Cacti({ track, count, seed, shadows }) {
+  const items = useMemo(
+    () => [
+      ...scatterBeside(track, Math.floor(count * 0.6), { minOff: 4, maxOff: 55, seed, clearance: 4 }),
+      ...scatterArea(track, Math.floor(count * 0.4), { seed: seed + 1, clearance: 12 }),
+    ],
+    [track, count, seed],
+  );
+  const ref = useRef();
+  const geo = useMemo(() => {
+    const part = (r, h, x, y, z, rotZ = 0) => {
+      const g = new THREE.CapsuleGeometry(r, h, 3, 8);
+      if (rotZ) g.rotateZ(rotZ);
+      g.translate(x, y, z);
+      g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
+      return g;
+    };
+    return mergeGeometries([
+      part(0.3, 3.2, 0, 1.9, 0),
+      part(0.2, 0.7, 0.65, 1.7, 0, Math.PI / 2),
+      part(0.2, 1.1, 1.0, 2.35, 0),
+      part(0.2, 0.6, -0.6, 2.2, 0, Math.PI / 2),
+      part(0.2, 0.8, -0.9, 2.7, 0),
+    ]);
+  }, []);
+  useEffect(() => () => geo.dispose(), [geo]);
+  useInstances(ref, items, (it, i, d, c) => {
+    const sz = 0.7 + it.r * 0.9;
+    d.position.set(it.x, 0, it.z);
+    d.rotation.set(0, it.r * 12, 0);
+    d.scale.set(sz, sz * (0.9 + it.r * 0.4), sz);
+    c.setHSL(0.27 + it.r * 0.05, 0.42, 0.24 + it.r * 0.08);
+  }, [items]);
+  return (
+    <instancedMesh ref={ref} args={[geo, null, items.length]} castShadow={shadows} frustumCulled={false}>
+      <meshStandardMaterial roughness={0.85} />
+    </instancedMesh>
+  );
+}
+
+// Flat-topped rock towers with layered strata, kept clear of the road.
+function Mesas({ track, count = 34, seed = 17 }) {
+  const b = useMemo(() => bounds(track), [track]);
+  const geo = useMemo(() => {
+    const r = rng(seed);
+    const geos = [];
+    const bands = ['#b5613a', '#c97c4e', '#a2522f', '#d99a6c', '#8e4526'].map((h) => new THREE.Color(h));
+    let guard = 0;
+    while (geos.length < count && guard++ < count * 12) {
+      const a = r() * Math.PI * 2;
+      const dist = 140 + r() * r() * 1500;
+      const x = b.cx + Math.cos(a) * dist;
+      const z = b.cz + Math.sin(a) * dist;
+      const rad = 45 + r() * 150 + dist * 0.06;
+      if (nearest(track, x, z).dist < rad + 70) continue; // never on or over the track
+      const h = 50 + r() * 150 + dist * 0.05;
+      const g = new THREE.CylinderGeometry(rad * (0.62 + r() * 0.22), rad, h, 9 + Math.floor(r() * 5), 7);
+      const p = g.attributes.position;
+      const colors = [];
+      for (let k = 0; k < p.count; k++) {
+        const y = p.getY(k);
+        const t = (y + h / 2) / h;
+        const wob = 1 + (r() - 0.5) * 0.16 * (1 - t * 0.5);
+        p.setXYZ(k, p.getX(k) * wob, y, p.getZ(k) * wob);
+        // t can land a hair outside 0..1 from rounding: clamp before indexing
+        const c = bands[Math.max(0, Math.min(6, Math.floor(t * 6.99))) % bands.length];
+        const k2 = 0.92 + r() * 0.16;
+        colors.push(c.r * k2, c.g * k2, c.b * k2);
+      }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      g.rotateY(r() * 3);
+      g.computeVertexNormals();
+      g.translate(x, h / 2 - 4, z);
+      geos.push(g);
+    }
+    return mergeGeometries(geos);
+  }, [b, track, count, seed]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return (
+    <mesh geometry={geo}>
+      <meshStandardMaterial vertexColors flatShading roughness={0.95} />
+    </mesh>
+  );
+}
+
+// Beach life: striped parasols and little cabins beside the track.
+function BeachProps({ track, count, seed, keep, shadows }) {
+  const items = useMemo(
+    () => scatterBeside(track, count, { minOff: 4, maxOff: 38, seed, clearance: 4 }).filter((it) => !keep || keep(it)),
+    [track, count, seed, keep],
+  );
+  const parasols = useMemo(() => items.filter((_, i) => i % 4 !== 0), [items]);
+  const huts = useMemo(() => items.filter((_, i) => i % 4 === 0), [items]);
+  const top = useRef();
+  const pole = useRef();
+  const hut = useRef();
+  const roof = useRef();
+  const COLORS = ['#ff595e', '#ffca3a', '#1982c4', '#8ac926', '#ff924c', '#f15bb5', '#00bbf9'];
+  useInstances(top, parasols, (it, i, d, c) => {
+    d.position.set(it.x, 2.25, it.z);
+    d.rotation.set((it.r - 0.5) * 0.25, it.r * 9, (it.r - 0.5) * 0.25);
+    d.scale.setScalar(0.9 + it.r * 0.4);
+    c.set(COLORS[i % COLORS.length]);
+  }, [parasols]);
+  useInstances(pole, parasols, (it, i, d) => {
+    d.position.set(it.x, 1.15, it.z);
+    d.rotation.set(0, 0, 0);
+    d.scale.set(1, 1, 1);
+  }, [parasols]);
+  useInstances(hut, huts, (it, i, d, c) => {
+    d.position.set(it.x, 1.3, it.z);
+    d.rotation.set(0, it.yaw + (it.side > 0 ? Math.PI / 2 : -Math.PI / 2), 0);
+    d.scale.set(1, 1, 1);
+    c.set(COLORS[(i * 3 + 2) % COLORS.length]).lerp(new THREE.Color('#ffffff'), 0.45);
+  }, [huts]);
+  useInstances(roof, huts, (it, i, d, c) => {
+    d.position.set(it.x, 3.25, it.z);
+    d.rotation.set(0, it.yaw + Math.PI / 4, 0);
+    d.scale.set(1, 1, 1);
+    c.set(COLORS[(i * 3) % COLORS.length]);
+  }, [huts]);
+  return (
+    <group>
+      <instancedMesh ref={top} args={[null, null, parasols.length]} castShadow={shadows} frustumCulled={false}>
+        <coneGeometry args={[1.7, 0.7, 10]} />
+        <meshStandardMaterial roughness={0.7} />
+      </instancedMesh>
+      <instancedMesh ref={pole} args={[null, null, parasols.length]} frustumCulled={false}>
+        <cylinderGeometry args={[0.04, 0.04, 2.3, 6]} />
+        <meshStandardMaterial color="#f4f1ea" roughness={0.5} />
+      </instancedMesh>
+      <instancedMesh ref={hut} args={[null, null, huts.length]} castShadow={shadows} receiveShadow={shadows} frustumCulled={false}>
+        <boxGeometry args={[3.2, 2.6, 2.6]} />
+        <meshStandardMaterial roughness={0.85} />
+      </instancedMesh>
+      <instancedMesh ref={roof} args={[null, null, huts.length]} castShadow={shadows} frustumCulled={false}>
+        <coneGeometry args={[2.7, 1.3, 4]} />
+        <meshStandardMaterial roughness={0.8} />
+      </instancedMesh>
+    </group>
   );
 }
 
@@ -564,7 +764,7 @@ export function Scenery({ track, theme, scenery, quality }) {
   const shadows = quality.shadows > 0;
   return (
     <group>
-      <Ground track={track} theme={theme} />
+      <Ground track={track} theme={theme} southEdge={scenery === 'coast' || scenery === 'beach' ? shoreline(track) : undefined} />
       {theme.clouds > 0 && <Clouds track={track} amount={theme.clouds * Math.min(1, q + 0.3)} tint={theme.time === 'sunset' ? '#ffd0b0' : '#ffffff'} />}
       {scenery === 'city' && (
         <>
@@ -605,6 +805,24 @@ export function Scenery({ track, theme, scenery, quality }) {
           <Trees track={track} kind="palm" count={Math.round(220 * q)} seed={61} shadows={shadows} keep={coastKeep(track)} />
           <StreetLights track={track} night={false} spacing={70} />
           <Mountains track={track} snow={false} count={30} radius={1700} color="#8a6f58" skipSouth />
+        </>
+      )}
+      {scenery === 'beach' && (
+        <>
+          <Ocean track={track} color={theme.sea} />
+          <Beach track={track} />
+          <Trees track={track} kind="palm" count={Math.round(260 * q)} seed={71} shadows={shadows} keep={coastKeep(track)} />
+          <BeachProps track={track} count={Math.round(80 * q)} seed={72} keep={coastKeep(track)} shadows={shadows} />
+          <Rocks track={track} count={Math.round(70 * q)} color="#c9b896" seed={73} keep={coastKeep(track)} shadows={shadows} />
+          <Mountains track={track} snow={false} count={22} radius={1900} color="#5f9a6c" skipSouth />
+        </>
+      )}
+      {scenery === 'canyon' && (
+        <>
+          <Mesas track={track} count={34} />
+          <Rocks track={track} count={Math.round(150 * q)} color="#a8623c" seed={81} shadows={shadows} />
+          <Cacti track={track} count={Math.round(130 * q)} seed={83} shadows={shadows} />
+          <Mountains track={track} snow={false} count={24} radius={2100} color="#b36a44" />
         </>
       )}
     </group>
