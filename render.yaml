@@ -3,7 +3,9 @@ services:
     name: apex-velocity
     runtime: node
     rootDir: racing
-    buildCommand: npm ci && npm run build
+    # --include=dev: the build tool (Vite) is a development package, which a
+    # production-mode install would otherwise leave out
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     plan: free

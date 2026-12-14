@@ -318,6 +318,22 @@ try {
     G.disconnect();
   }
 
+  console.log('== Who may connect (hosting on the internet)');
+  {
+    // a browser always sends Origin; Host is the address it connected to
+    const tryConnect = (origin, host) => new Promise((res) => {
+      const s2 = ioc(url, { transports: ['websocket'], forceNew: true, reconnection: false, extraHeaders: { origin, host } });
+      s2.on('connect', () => { s2.disconnect(); res('accepted'); });
+      s2.on('connect_error', (e) => res('refused: ' + e.message));
+    });
+    let r2 = await tryConnect('https://my-race.onrender.com', 'my-race.onrender.com');
+    check(r2 === 'accepted', `a page served by this server at a public address may connect, with no configuration (${r2})`);
+    r2 = await tryConnect('https://some-other-site.example', 'my-race.onrender.com');
+    check(/refused/.test(r2), `a page from a different website may not (${r2})`);
+    r2 = await tryConnect('http://192.168.1.20:5173', '192.168.1.20:3001');
+    check(r2 === 'accepted', `home network and the dev server (different port) still work (${r2})`);
+  }
+
   // rate limiting
   const D = await connect();
   let limited = 0;

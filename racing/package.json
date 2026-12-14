@@ -1,7 +1,7 @@
 {
   "name": "apex-velocity",
   "version": "1.0.0",
-  "description": "",
+  "description": "3D multiplayer arcade racing in the browser",
   "main": "index.js",
   "scripts": {
     "test": "node tests/tracks.test.mjs && node tests/items.test.mjs && node tests/physics.test.mjs && node tests/multiplayer.test.mjs",
@@ -34,5 +34,8 @@
     "@vitejs/plugin-react": "^6.3.1",
     "playwright-core": "^1.66.0",
     "vite": "^8.4.2"
+  },
+  "engines": {
+    "node": ">=22.12 <25"
   }
 }

@@ -15,8 +15,11 @@ loadEnv();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
-const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
-// Comma-separated list of allowed browser origins. Empty = same-origin + LAN/dev origins.
+// Public address of this server (used for invitation links). Set PUBLIC_URL
+// yourself, or let the host provide it: Render sets RENDER_EXTERNAL_URL.
+const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
+// Comma-separated list of extra browser origins allowed to connect (a client
+// hosted somewhere else). Pages served by this server are always allowed.
 const ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const QUIET = process.env.QUIET === '1';
 const log = QUIET ? () => {} : (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -29,8 +32,26 @@ export function lanAddresses() {
   return out;
 }
 
-function originAllowed(origin) {
-  if (!origin) return true; // same-origin / non-browser
+// A page that this very server served: the browser's Origin names the same host
+// the request was sent to. That is every player of a hosted copy, whatever its
+// address, so it needs no configuration. Another site's page (a different
+// Origin) connecting to this server does not match and is checked below.
+export function sameOrigin(origin, headers = {}) {
+  if (!origin) return false;
+  try {
+    const host = new URL(origin).host.toLowerCase();
+    const sent = [headers['x-forwarded-host'], headers.host]
+      .filter(Boolean)
+      .flatMap((h) => String(h).split(','))
+      .map((h) => h.trim().toLowerCase());
+    return sent.includes(host);
+  } catch {
+    return false;
+  }
+}
+
+export function originAllowed(origin) {
+  if (!origin) return true; // non-browser clients send no Origin
   if (ALLOWED.length) return ALLOWED.includes(origin) || (PUBLIC_URL && origin === PUBLIC_URL);
   // Default (no explicit list): allow localhost and private-network origins (LAN play / dev).
   try {
@@ -68,8 +89,9 @@ export function createServer() {
   app.get('/api/info', (req, res) => {
     res.json({
       publicUrl: PUBLIC_URL || null,
-      lanIps: lanAddresses(),
-      lanUrls: lanAddresses().map((ip) => `http://${ip}:${PORT}`),
+      // home-network addresses only matter (and are only shown) when not hosted publicly
+      lanIps: PUBLIC_URL ? [] : lanAddresses(),
+      lanUrls: PUBLIC_URL ? [] : lanAddresses().map((ip) => `http://${ip}:${PORT}`),
       port: PORT,
       maxPlayers: MAX_PLAYERS_LIMIT,
     });
@@ -92,7 +114,8 @@ export function createServer() {
   }
 
   io.use((socket, next) => {
-    if (!originAllowed(socket.handshake.headers.origin)) return next(new Error('Origin not allowed'));
+    const h = socket.handshake.headers;
+    if (!sameOrigin(h.origin, h) && !originAllowed(h.origin)) return next(new Error('Origin not allowed'));
     next();
   });
 
@@ -288,6 +311,7 @@ if (isMain) {
     console.log(`  Local:     http://localhost:${PORT}`);
     for (const ip of lanAddresses()) console.log(`  LAN/WiFi:  http://${ip}:${PORT}`);
     if (PUBLIC_URL) console.log(`  Public:    ${PUBLIC_URL}`);
+    if (ALLOWED.length) console.log(`  Also accepting pages from: ${ALLOWED.join(', ')}`);
     if (!fs.existsSync(path.resolve(__dirname, '../dist'))) console.log('  (client not built: run "npm run build", or use "npm run dev")');
     console.log('');
   });
