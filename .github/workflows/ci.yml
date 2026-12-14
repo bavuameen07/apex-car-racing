@@ -1,0 +1,69 @@
+# Runs on every push: builds and starts the game on Linux with the same commands
+# Render uses (see render.yaml), and runs the automated tests. If this is green,
+# the Render deploy has what it needs.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and start like Render (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    defaults:
+      run:
+        working-directory: racing
+    env:
+      NODE_ENV: production # what a host sets: the build must not depend on it being absent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: racing/package-lock.json
+      - name: Install and build (same command as render.yaml)
+        run: npm ci --include=dev && npm run build
+      - name: Start the server (same command as render.yaml) and check it answers
+        run: |
+          PORT=10000 npm start &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:10000/api/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:10000/api/health | grep '"ok":true'
+          curl -fsS -o /dev/null http://127.0.0.1:10000/                     # the game page
+          curl -fsS -o /dev/null http://127.0.0.1:10000/img/tracks/metro.jpg # a menu picture
+          curl -fsS -o /dev/null http://127.0.0.1:10000/multiplayer/ABC234   # an invitation link opens the game
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:10000/anything.pem)" = "404" # key files are never served
+      - name: A browser-style connection from a public address is accepted
+        run: |
+          node -e "
+          const { io } = require('socket.io-client');
+          const s = io('http://127.0.0.1:10000', { transports: ['websocket'], reconnection: false, extraHeaders: { origin: 'https://apex-velocity.onrender.com', host: 'apex-velocity.onrender.com' } });
+          s.on('connect', () => { console.log('connected'); process.exit(0); });
+          s.on('connect_error', (e) => { console.error('refused:', e.message); process.exit(1); });
+          setTimeout(() => { console.error('timeout'); process.exit(1); }, 10000);
+          "
+
+  test:
+    name: Game rules, physics and multiplayer tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: racing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: racing/package-lock.json
+      - run: npm ci
+      - run: npm test

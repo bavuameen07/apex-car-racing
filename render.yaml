@@ -2,6 +2,10 @@ services:
   - type: web
     name: apex-velocity
     runtime: node
+    # Closest Render region to the players keeps the game responsive. Regions:
+    # singapore, frankfurt, virginia, ohio, oregon. Cannot be changed after the
+    # first deploy (delete and re-create the service to move it).
+    region: singapore
     rootDir: racing
     # --include=dev: the build tool (Vite) is a development package, which a
     # production-mode install would otherwise leave out

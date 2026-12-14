@@ -96,10 +96,12 @@ somewhere with a public address. It needs no configuration there: pages served b
 itself are always allowed to connect, and on HTTPS the browser uses secure WebSockets
 automatically.
 
-- **Render (blueprint included):** the repository root contains `render.yaml`. In Render choose
-  *New → Blueprint*, pick this repository, and it builds and starts the game. Invitation links
-  use the address Render assigns. On the free plan the service sleeps when nobody is using it,
-  so the first visit after a pause takes up to a minute to wake it.
+- **Render (blueprint included):** the repository root contains `render.yaml`. Click the
+  **Deploy to Render** button in the [top-level README](../README.md), or in Render choose
+  *New → Blueprint* and pick this repository; press **Apply** and it builds and starts the game.
+  Invitation links use the address Render assigns, and every push to `main` redeploys. On the
+  free plan the service sleeps when nobody is using it, so the first visit after a pause takes
+  up to a minute to wake it. The region is set in `render.yaml`.
 - **Any other Node host (VPS, Railway, Fly.io…):** Node 22.12 or newer. Build with
   `npm ci --include=dev && npm run build` (the build tool is a development package), start
   with `npm start`. The host must forward WebSockets; the platform sets `PORT`.
@@ -187,4 +189,7 @@ The browser tests need Google Chrome and a GPU.
   allows within the speed limits, or ignore a spin-out on its own car.
 - **Tracks are flat apart from the jump ramps.** Hills and mountains are scenery.
 - **Phone support was tested in Chrome's phone emulation,** not yet on a physical phone.
-- **Hosting on Render is set up but was not test-deployed from here.**
+- **Hosting on Render is set up but was not test-deployed from here.** The CI check on GitHub
+  builds and starts the game on Linux with Render's commands, which covers the build and start.
+- **Never put key or password files in `public/`.** That folder is served to every player. The
+  build refuses to run if it finds one there, and such files are ignored by git.

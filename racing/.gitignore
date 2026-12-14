@@ -3,3 +3,14 @@ dist/
 .env
 *.log
 test-results/
+
+# Keys and credentials must never be committed (this repository is public).
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa*
+id_ed25519*
+.env.*
+!.env.example

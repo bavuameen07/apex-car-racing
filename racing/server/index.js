@@ -10,6 +10,7 @@ import { RoomManager, isValidCode } from './rooms.js';
 import { RateLimiter } from './rateLimit.js';
 import { loadEnv } from './env.js';
 import { MAX_PLAYERS_LIMIT, SEND_RATE_HZ } from '../shared/protocol.js';
+import { isSecretFile } from '../shared/secretFiles.js';
 
 loadEnv();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +83,8 @@ export function createServer() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
+    // never hand out a key or credentials file, even if one ends up in the build
+    if (isSecretFile(req.path)) return res.status(404).end();
     next();
   });
 
@@ -107,7 +110,7 @@ export function createServer() {
   // Production: serve the built client and fall back to index.html for SPA routes.
   const dist = path.resolve(__dirname, '../dist');
   if (fs.existsSync(dist)) {
-    app.use(express.static(dist, { maxAge: '1h', index: false }));
+    app.use(express.static(dist, { maxAge: '1h', index: false, dotfiles: 'ignore' }));
     app.get(/^(?!\/api|\/socket\.io).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
   } else {
     app.get('/', (req, res) => res.type('text').send('Game server running. Build the client with "npm run build" or use the Vite dev server.'));
