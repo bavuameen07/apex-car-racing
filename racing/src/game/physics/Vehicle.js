@@ -138,7 +138,7 @@ export class Vehicle {
     }
 
     // Nitro
-    this.nitroActive = !!input.nitro && this.nitro > 0.01 && throttle > 0.1 && !reversing;
+    this.nitroActive = !!input.nitro && !input.locked && this.nitro > 0.01 && throttle > 0.1 && !reversing;
     if (this.nitroActive) this.nitro = Math.max(0, this.nitro - dt * 0.25);
     else this.nitro = Math.min(1, this.nitro + dt * (this.drifting ? 0.09 : 0.035));
 
@@ -164,7 +164,7 @@ export class Vehicle {
     const idle = spec.electric ? 0 : 900;
     let targetRpm = idle + rpmFrac * (spec.redline - idle);
     if (!this.grounded || (handbrake && throttle > 0)) targetRpm = Math.max(targetRpm, idle + throttle * (spec.redline - idle) * 0.85);
-    if (throttle > 0 && absV < 3) targetRpm = Math.max(targetRpm, idle + throttle * spec.redline * 0.35);
+    if (throttle > 0 && absV < 3) targetRpm = Math.max(targetRpm, idle + throttle * spec.redline * (input.locked ? 0.75 : 0.35));
     this.rpm = lerp(this.rpm, targetRpm, 1 - Math.exp(-dt * 14));
 
     // Engine force (power-limited, traction-capped)
@@ -187,6 +187,12 @@ export class Vehicle {
       }
     }
     if (!this.grounded) drive = 0;
+    if (input.locked) {
+      // held on the grid: engine revs, car does not move
+      drive = 0;
+      brake = 1;
+      reversing = false;
+    }
     // offroad/gravel: lose grip and power
     const sg = this.surfaceGrip;
     drive *= 0.6 + 0.4 * sg;
@@ -300,8 +306,16 @@ export class Vehicle {
     const lv = body.linvel();
     if (lv.y > 8) body.setLinvel({ x: lv.x, y: 8, z: lv.z }, true);
 
-    // wheel visual spin
-    for (let i = 0; i < 4; i++) this.wheelSpin[i] = c.wheelRotation(i) || 0;
+    // wheel visual spin (integrated here; the controller does not report it)
+    const r = spec.wheelRadius;
+    const burnout = throttle > 0.8 && absV < 8 && !input.locked ? 18 * dt : 0;
+    for (let i = 0; i < 4; i++) {
+      const rear = i >= 2;
+      if (rear && (handbrake || input.locked)) continue;
+      if (!rear && brake > 0.9 && absV > 18 && this.skid > 0.4) continue; // locked fronts
+      const driven = rear || spec.drive === 'awd';
+      this.wheelSpin[i] += (fs / r) * dt + (driven ? burnout : 0);
+    }
 
     this.throttle = throttle;
     this.brake = brake;
@@ -332,7 +346,7 @@ export class Vehicle {
     const c = this.controller;
     return {
       suspension: c.wheelSuspensionLength(i) ?? this.restLength,
-      rotation: c.wheelRotation(i) || 0,
+      rotation: this.wheelSpin[i],
       steering: c.wheelSteering(i) || 0,
       contact: c.wheelIsInContact(i),
     };

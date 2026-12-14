@@ -4,7 +4,7 @@ import { getCar, CAR_IDS } from '../shared/cars.js';
 import { getTrackDef, TRACK_IDS } from '../shared/tracks.js';
 import { buildTrack, gridSlot, ProgressTracker } from '../shared/trackMath.js';
 import {
-  MAX_PLAYERS_LIMIT, MIN_LAPS, MAX_LAPS, COUNTDOWN_MS, RECONNECT_GRACE_MS, FINISH_GRACE_MS,
+  MAX_PLAYERS_LIMIT, MIN_LAPS, MAX_LAPS, MP_COUNTDOWN_MS, RECONNECT_GRACE_MS, FINISH_GRACE_MS,
   SNAP_RATE_HZ, ST, randomCode, isValidCode, sanitizeName,
 } from '../shared/protocol.js';
 
@@ -148,7 +148,7 @@ export class RoomManager {
     const track = buildTrack(getTrackDef(room.settings.track));
     room.raceNo++;
     room.phase = 'countdown';
-    const startAt = now() + COUNTDOWN_MS;
+    const startAt = now() + MP_COUNTDOWN_MS;
     room.race = { track, startAt, firstFinish: 0, finishOrder: [], endedAt: 0, raceNo: room.raceNo };
     // grid order: join order
     const ordered = [...room.players.values()].sort((a, b) => a.joinedAt - b.joinedAt);

@@ -47,7 +47,7 @@ export class AIDriver {
       const c = Math.abs(sampleAt(t, nn.s + d).curv);
       if (c > maxCurv) maxCurv = c;
     }
-    const mu = 1.45 * this.skill;
+    const mu = 0.56 * v.spec.grip * this.skill;
     const vCorner = maxCurv > 1e-4 ? Math.sqrt((mu * 9.81) / maxCurv) : 999;
     const target = Math.min(v.spec.topSpeed, vCorner);
     let throttle = 0;

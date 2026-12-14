@@ -68,6 +68,7 @@ export function createServer() {
   app.get('/api/info', (req, res) => {
     res.json({
       publicUrl: PUBLIC_URL || null,
+      lanIps: lanAddresses(),
       lanUrls: lanAddresses().map((ip) => `http://${ip}:${PORT}`),
       port: PORT,
       maxPlayers: MAX_PLAYERS_LIMIT,
