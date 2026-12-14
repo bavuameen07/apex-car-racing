@@ -257,6 +257,24 @@ export function createServer() {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const { server } = createServer();
+  // If the port is busy (e.g. an old server still shutting down during a dev
+  // restart), retry for a while, then exit loudly instead of lingering unbound.
+  let attempts = 0;
+  const MAX_ATTEMPTS = 20;
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE' && attempts < MAX_ATTEMPTS) {
+      attempts++;
+      if (attempts === 1) console.warn(`  Port ${PORT} is in use, waiting for it to become free...`);
+      setTimeout(() => server.listen(PORT, HOST), 1000);
+      return;
+    }
+    console.error(
+      err.code === 'EADDRINUSE'
+        ? `\n  ERROR: port ${PORT} is still in use by another program.\n  Close the other game server (or set PORT=xxxx in .env) and start again.\n`
+        : `\n  ERROR: could not start the game server: ${err.message}\n`,
+    );
+    process.exit(1);
+  });
   server.listen(PORT, HOST, () => {
     console.log('\n  APEX VELOCITY game server');
     console.log(`  Local:     http://localhost:${PORT}`);
@@ -273,5 +291,9 @@ if (isMain) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
-  process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
+  process.on('uncaughtException', (e) => {
+    console.error('[uncaughtException]', e);
+    // never keep running as a zombie that accepts no connections
+    if (!server.listening) process.exit(1);
+  });
 }
