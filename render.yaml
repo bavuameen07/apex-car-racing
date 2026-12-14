@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: apex-velocity
+    runtime: node
+    rootDir: racing
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    plan: free
